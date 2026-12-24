@@ -6,8 +6,33 @@ use crate::chat_draft::NO_EDITOR;
 use crate::chat_status::{live_ids, Listed, RunningWorker};
 use crate::program_status::RexBlock;
 use crate::worker::{
-    HarnessId, OpencodeRecord, SessionRecord, SpawnPlacement, SpawnRecord, WorkerId,
+    HarnessId, OpencodeRecord, SessionRecord, SpawnPlacement, SpawnRecord, WorkerId, WorkerIdError,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenSyntax {
+    MissingId,
+    ExtraWords,
+    BadId(WorkerIdError),
+}
+impl fmt::Display for OpenSyntax {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingId | Self::ExtraWords => f.write_str("Usage: /open <worker>"),
+            Self::BadId(error) => write!(f, "{error}"),
+        }
+    }
+}
+impl std::error::Error for OpenSyntax {}
+
+pub fn parse_open(args: &str) -> Result<WorkerId, OpenSyntax> {
+    let mut words = args.split_whitespace();
+    let id = words.next().ok_or(OpenSyntax::MissingId)?;
+    if words.next().is_some() {
+        return Err(OpenSyntax::ExtraWords);
+    }
+    WorkerId::parse(id).map_err(OpenSyntax::BadId)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SelectError {

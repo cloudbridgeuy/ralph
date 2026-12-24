@@ -22,7 +22,7 @@ Tab on a line that starts with `/` completes command words.
 | `/diff worker` | worker ids, then `last` and `ago` |
 | `/workers` | `costs` and worker ids |
 | `/workers costs` | views and windows |
-| `/answer` | worker ids, without gone workers and ids that do not parse |
+| `/answer`, `/open` | this thread's live worker ids, excluding malformed ids |
 | `/read <id>` | `raw`, `summary`, `--cursor` |
 | `/search <words>`, `/rules` | `--cursor` |
 | `/hold`, for each argument | this chat's worker ids, `watch:<name>` for active watches and `schedule:<id>` for armed and running schedules, without the targets already on the line |

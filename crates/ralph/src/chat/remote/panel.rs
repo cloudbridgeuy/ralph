@@ -3,6 +3,7 @@ use super::idle::{self, lock};
 use super::printer::Printer;
 use super::RemoteSession;
 use crate::chat::pane::{Inbound, Outbound, Panel, QuestionId, QuestionText};
+use crate::chat::queue::Queued;
 use crate::frame::strip_ansi;
 use crate::signal;
 use ralph_core::chat_pair::QuestionKind;
@@ -10,8 +11,9 @@ use ralph_core::chat_pane::{reply_choice, Event};
 use ralph_core::chat_surf::Trail;
 use ralph_core::chat_thread::ThreadRef;
 use ralph_core::program_resume::Departure;
-use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, ServerMsg};
+use ralph_server::chat::serve_proto::{ClientMsg, HistoryOp, SendTarget, ServerMsg};
 use ralph_server::warn::warn;
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt::Display;
 use std::sync::mpsc::{RecvTimeoutError, Sender};
@@ -48,6 +50,46 @@ fn history_lines(remote: &RemoteSession, thread: Option<ThreadRef>) -> Vec<Strin
         Ok(Some(ServerMsg::History { lines })) => lines,
         _ => Vec::new(),
     }
+}
+
+fn save_unsent(
+    lines: VecDeque<Queued>,
+    mut append: impl FnMut(&ClientMsg) -> bool,
+    mut print: impl FnMut(String),
+) -> usize {
+    let mut batches: HashMap<Option<ThreadRef>, Vec<String>> = HashMap::new();
+    for queued in lines {
+        let thread = match queued.target {
+            SendTarget::Thread(thread) => Some(thread),
+            SendTarget::Main | SendTarget::Attached => None,
+        };
+        batches.entry(thread).or_default().push(queued.line);
+    }
+    let mut saved = 0;
+    for (thread, lines) in batches {
+        let count = lines.len();
+        let request = ClientMsg::History {
+            thread,
+            op: HistoryOp::Append { lines },
+        };
+        if append(&request) {
+            saved += count;
+        } else if let ClientMsg::History {
+            thread,
+            op: HistoryOp::Append { lines },
+        } = request
+        {
+            let origin = thread.map_or_else(|| "main".to_string(), |thread| thread.to_string());
+            for line in lines {
+                print(format!(
+                    "Unsent {}: {}",
+                    origin.escape_debug(),
+                    line.escape_debug()
+                ));
+            }
+        }
+    }
+    saved
 }
 
 impl RemoteSession {
@@ -111,6 +153,20 @@ impl RemoteSession {
         }
     }
 
+    fn pane_line(&self, queued: Queued) -> Option<String> {
+        let origin = self
+            .attached
+            .borrow()
+            .clone()
+            .map_or(SendTarget::Main, SendTarget::Thread);
+        if queued.target == origin {
+            Some(queued.line)
+        } else {
+            self.panel()?.return_line(queued);
+            None
+        }
+    }
+
     pub(super) fn converse_in_pane(&self) -> Result<Departure, Box<dyn Error>> {
         let Some(panel) = self.panel() else {
             return Ok(Departure::Restart);
@@ -127,7 +183,14 @@ impl RemoteSession {
                 }
                 self.pane_upkeep();
                 match panel.from.recv_timeout(super::POLL) {
-                    Ok(Outbound::Line(line)) => break line,
+                    Ok(Outbound::Line(queued)) => {
+                        if let Some(line) = self.pane_line(queued) {
+                            break line;
+                        }
+                        if panel.quit.get() {
+                            return Ok(Departure::UserQuit);
+                        }
+                    }
                     Ok(Outbound::Quit) => return Ok(Departure::UserQuit),
                     Ok(Outbound::Answer { .. }) | Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return Ok(Departure::Restart),
@@ -181,13 +244,17 @@ impl RemoteSession {
                         return answer;
                     }
                 }
+                Ok(Outbound::Line(line)) => {
+                    if !panel.return_line(line) {
+                        break;
+                    }
+                }
                 Ok(Outbound::Quit) => {
                     panel.quit.set(true);
                     break;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
-                Ok(Outbound::Answer { .. } | Outbound::Line(_))
-                | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Outbound::Answer { .. }) | Err(RecvTimeoutError::Timeout) => {}
             }
         }
         let _ = panel.to.send(Inbound::Withdraw(id));
@@ -207,13 +274,34 @@ impl RemoteSession {
     }
 
     pub(super) fn leave_pane(&mut self) {
+        let mut lost = self
+            .typing
+            .link
+            .take()
+            .map_or_else(VecDeque::new, |mut panel| panel.finish());
         let sent = self.typing.drain_sent();
-        let lost = self.typing.leftover();
-        let count = lost.len();
-        let saved = self.pane_save(sent.into_iter().chain(lost).collect());
-        drop(self.typing.link.take());
-        if saved && count > 0 {
-            ralph_server::warn::notice(format!("Saved {count} unsent line(s) to the history"));
+        let target = self
+            .attached
+            .borrow()
+            .clone()
+            .map_or(SendTarget::Main, SendTarget::Thread);
+        lost.extend(self.typing.leftover().into_iter().map(|line| Queued {
+            target: target.clone(),
+            line,
+        }));
+        self.pane_save(sent);
+        let saved = save_unsent(
+            lost,
+            |request| {
+                matches!(
+                    Self::side(&self.target, request),
+                    Ok(ServerMsg::History { .. })
+                )
+            },
+            |text| eprintln!("{text}"),
+        );
+        if saved > 0 {
+            ralph_server::warn::notice(format!("Saved {saved} unsent line(s) to the history"));
         }
     }
 }
@@ -222,7 +310,10 @@ impl RemoteSession {
 mod tests {
     use super::*;
     use crate::chat::pane::QuestionId;
+    use crate::chat::queue::Queued;
     use crate::chat::remote::tests::pair_session;
+    use ralph_server::chat::serve_proto::SendTarget;
+    use std::collections::VecDeque;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::time::Duration;
 
@@ -244,6 +335,139 @@ mod tests {
             id: QuestionId(id),
             answer: Some(text.into()),
         }
+    }
+
+    impl From<&str> for Queued {
+        fn from(line: &str) -> Self {
+            Self {
+                target: SendTarget::Main,
+                line: line.into(),
+            }
+        }
+    }
+
+    #[test]
+    fn lines_before_answer_return_once_in_order() {
+        let (remote, outbound, inbound, _wire) = session();
+        let side = SendTarget::Thread(ThreadRef::parse("side").unwrap());
+        let a = Queued::from("same");
+        let b = Queued {
+            target: side.clone(),
+            line: "same".into(),
+        };
+        let c = Queued::from("after");
+        for line in [a.clone(), b.clone()] {
+            outbound.send(Outbound::Line(line)).unwrap();
+        }
+        outbound.send(answer(1, "n")).unwrap();
+        outbound.send(Outbound::Line(c.clone())).unwrap();
+        assert_eq!(
+            remote
+                .pane_ask(QuestionKind::YesNo, "first", false)
+                .as_deref(),
+            Some("n")
+        );
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Ask { .. })));
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Return(line)) if line == a));
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Return(line)) if line == b));
+        assert!(inbound.try_recv().is_err());
+        let Outbound::Line(line) = remote.panel().unwrap().from.try_recv().unwrap() else {
+            panic!("expected line")
+        };
+        assert_eq!(remote.pane_line(line), Some(c.line));
+        assert!(remote.typing.drain_sent().is_empty());
+        assert_eq!(remote.pane_line(b.clone()), None);
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Return(line)) if line == b));
+        outbound.send(Outbound::Line(a.clone())).unwrap();
+        outbound
+            .send(Outbound::Answer {
+                id: QuestionId(2),
+                answer: None,
+            })
+            .unwrap();
+        assert_eq!(remote.pane_ask(QuestionKind::YesNo, "second", false), None);
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Ask { .. })));
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Return(line)) if line == a));
+        assert!(inbound.try_recv().is_err());
+        assert!(remote.typing.drain_sent().is_empty());
+    }
+
+    #[test]
+    fn leave_saves_or_prints_each_unsent_line() {
+        let (mut remote, outbound, inbound, _wire) = session();
+        let side = ThreadRef::parse("side").unwrap();
+        let main = Queued::from("main draft");
+        let second = Queued::from("second draft");
+        let threaded = Queued {
+            target: SendTarget::Thread(side.clone()),
+            line: "side\u{1b}draft\u{7}".into(),
+        };
+        outbound.send(Outbound::Line(main.clone())).unwrap();
+        outbound.send(Outbound::Quit).unwrap();
+        outbound.send(Outbound::Line(second.clone())).unwrap();
+        outbound.send(Outbound::Line(threaded.clone())).unwrap();
+        drop(outbound);
+        assert_eq!(
+            remote.pane_ask(QuestionKind::YesNo, "question", false),
+            None
+        );
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Ask { .. })));
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Return(line)) if line == main));
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Withdraw(_))));
+        drop(inbound);
+        let panel = remote.typing.link.as_mut().unwrap();
+        assert!(!panel.return_line(main.clone()));
+        let lines = panel.finish();
+        assert_eq!(
+            lines,
+            VecDeque::from([main.clone(), second.clone(), threaded.clone()])
+        );
+        let mut requests = Vec::new();
+        let mut printed = Vec::new();
+        let saved = save_unsent(
+            lines,
+            |request| {
+                requests.push(request.clone());
+                matches!(request, ClientMsg::History { thread: None, .. })
+            },
+            |text| printed.push(text),
+        );
+        assert_eq!(saved, 2);
+        assert!(requests.contains(&ClientMsg::History {
+            thread: None,
+            op: HistoryOp::Append {
+                lines: vec![main.line, second.line]
+            }
+        }));
+        assert!(requests.contains(&ClientMsg::History {
+            thread: Some(side),
+            op: HistoryOp::Append {
+                lines: vec![threaded.line]
+            }
+        }));
+        let output = printed.join(" ");
+        assert!(output.contains("side") && output.contains("draft"));
+        assert!(!output.chars().any(char::is_control));
+    }
+
+    #[test]
+    fn preloaded_line_survives_permission_wait() {
+        let (remote, outbound, inbound, _wire) = session();
+        outbound.send(Outbound::Line("draft".into())).unwrap();
+        outbound.send(answer(1, "n")).unwrap();
+        drop(outbound);
+        assert_eq!(
+            remote
+                .pane_ask(QuestionKind::YesNo, "question", false)
+                .as_deref(),
+            Some("n")
+        );
+        assert!(matches!(inbound.try_recv(), Ok(Inbound::Ask { .. })));
+        assert!(
+            inbound.try_recv().is_ok(),
+            "the preloaded line must be returned"
+        );
+        assert!(inbound.try_recv().is_err());
     }
 
     #[test]

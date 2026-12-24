@@ -17,6 +17,7 @@ Run and check work
   /schedule  list or cancel scheduled tasks, e.g. /schedule cancel 3
   /diff      what a chat turn or a worker changed, e.g. /diff last 3
   /workers   list workers, one in detail, or costs, e.g. /workers costs
+  /open      open a worker checkout in your editor, e.g. /open w1
   /send-it   plan a run, then let it go unattended, e.g. /send-it go
   /stage     what needs you and what runs, e.g. /stage add owed tests
 
@@ -39,9 +40,8 @@ Look and settings
   /mute      silence inbox alerts, e.g. /mute 30m
   /info      the prompt pane pair and output pane, e.g. /info
 
-/web: local login link; /web --tailscale: add Tailscale. /web --lan: list IPs
-only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and
-store data. /web stop or client exit stops the view.
+/web: login link; /web --tailscale: add Tailscale; /web --lan: list IPs; /web
+--lan <IP>: add LAN, plaintext HTTP that exposes token, cookie and store data.
 
 Topics: /help <command>, keys, cells, status, images, config, spec, serve
 ```
@@ -64,6 +64,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 | `/schedule` | list or cancel scheduled tasks | `/schedule cancel 3` |
 | `/diff` | what a chat turn or a worker changed | `/diff last 3` |
 | `/workers` | list workers, one in detail, or costs | `/workers costs` |
+| `/open` | open a worker checkout in your editor | `/open w1` |
 | `/send-it` | plan a run, then let it go unattended | `/send-it go` |
 | `/stage` | what needs you and what runs | `/stage add owed tests` |
 
@@ -146,6 +147,10 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 - `/workers <id>`: one worker in detail with its status and last 5 reports
 - `/workers costs`: all-time token totals by harness and model from the global usage record, closed workers included; main is the chat process with its keepalive pings, nap the memory summaries; RUNS counts chat processes, naps or worker sessions; USD is n/a where no price is recorded and the total ends in + when part is unknown; no turn
 - `/workers costs [harness|model|role|ticket] [today|7d|all]`: the same totals by harness, harness and model, role or ticket, for today (local midnight), the last 7 days or all time; ticket joins worker rows to their spawn in this store's workers log, other rows are unknown; a cursor worker with no usage row shows unknown, never 0; USD reads reported (from the harness), ~ (estimate from list prices), n/a (no price) or ends in + (part unknown); no turn
+
+### `/open`
+
+- `/open <worker>`: open a live worker checkout in your editor. Waits for the current turn. Local chat only
 
 ### `/hold`
 

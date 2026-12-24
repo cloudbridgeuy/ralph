@@ -31,3 +31,30 @@ pub(super) fn complete(input: &mut Input, completer: &ChatCompleter) -> Option<E
         Tab::List(names) => ToastLine::first_line(&names.join("  ")).map(Event::Passing),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::editor::completion_test_completer;
+    use ralph_core::chat_edit_mode::EditMode;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn pane_tab_inserts_open_then_the_live_worker() {
+        let state = Arc::new(Mutex::new("ONE-1"));
+        let completer = completion_test_completer(Arc::clone(&state));
+        let mut input = Input::new(EditMode::Emacs);
+        input.reset("/op");
+        complete(&mut input, &completer);
+        assert_eq!(input.text(), "/open ");
+        complete(&mut input, &completer);
+        assert_eq!(input.text(), "/open ONE-1");
+        input.reset("/open ONE-1 ");
+        complete(&mut input, &completer);
+        assert_eq!(input.text(), "/open ONE-1 ");
+        *state.lock().unwrap() = "TWO-2";
+        input.reset("/open TWO");
+        complete(&mut input, &completer);
+        assert_eq!(input.text(), "/open TWO-2");
+    }
+}
