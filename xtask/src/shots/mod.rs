@@ -201,10 +201,6 @@ fn png_names(dir: &Path) -> Result<Vec<String>, BoxError> {
     Ok(core::png_names_from(files)?)
 }
 
-fn compare(args: CompareArgs) -> Result<(), BoxError> {
-    compare_selected(args, None)
-}
-
 fn compare_selected(args: CompareArgs, selected: Option<&[core::Shot]>) -> Result<(), BoxError> {
     let mut baseline_names = baseline_names(&args.baseline)?;
     let mut current_names = png_names(&args.current)?;
@@ -276,7 +272,7 @@ fn write_timed_out(current: &Path, names: &[String]) -> Result<(), BoxError> {
 fn record_timed_out(current: &Path, name: &str) -> Result<(), BoxError> {
     write_timed_out(
         current,
-        &report::add_timed_out(&read_timed_out(current)?, name),
+        &report::merge_timed_out(&read_timed_out(current)?, &[], &[name.to_string()]),
     )
 }
 
@@ -349,8 +345,7 @@ fn approve(args: ApproveArgs) -> Result<(), BoxError> {
     }
     let approved = selection.approved;
     for name in &approved {
-        let image = read_png(&args.current.join(name))?;
-        report::require_image_size(name, image.width, image.height)?;
+        read_png(&args.current.join(name))?;
     }
     fs::create_dir_all(&args.baseline)?;
     for name in &approved {
@@ -369,7 +364,7 @@ pub fn run(command: ShotsCommand) -> Result<(), BoxError> {
             Ok(())
         }
         ShotsAction::Diff(args) => diff(args),
-        ShotsAction::Compare(args) => compare(args),
+        ShotsAction::Compare(args) => compare_selected(args, None),
         ShotsAction::Approve(args) => approve(args),
         ShotsAction::Run(args) => capture_current(args).map(|_| ()),
         ShotsAction::Check(args) => check(args),

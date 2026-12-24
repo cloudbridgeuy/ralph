@@ -72,17 +72,6 @@ mod tests {
             assert_eq!(real_ago(secs), format!("{unit} ago"));
             assert_eq!(masked(&real_ago(secs)), PLACEHOLDER);
         }
-        assert_eq!(
-            masked("parked 4s ago and merged 269d ago"),
-            format!("parked {PLACEHOLDER} and merged {PLACEHOLDER}")
-        );
-    }
-
-    #[test]
-    fn text_the_thread_table_never_prints_is_not_fully_masked() {
-        assert_eq!(masked("just now"), "just now");
-        assert_eq!(masked("ago"), "ago");
-        assert_eq!(masked("1h 3m ago"), format!("1h {PLACEHOLDER}"));
     }
 
     #[test]

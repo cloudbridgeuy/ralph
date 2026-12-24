@@ -20,8 +20,6 @@ pub enum ShotError {
     NonUtf8Name(String),
     #[error("--all and shot names cannot be combined")]
     AllWithNames,
-    #[error("`{0}` has a zero-size image")]
-    EmptyImage(String),
     #[error("timed out waiting for ready: {0}; run again, or name them to approve")]
     TimedOutShots(String),
 }
@@ -313,11 +311,11 @@ pub fn expand_to_rgba(channels: Channels, data: &[u8]) -> Vec<u8> {
 
 pub const DEFAULT_TOLERANCE: u8 = 8;
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    fn names(items: &[&str]) -> Vec<String> {
+    pub(in crate::shots) fn names(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
     }
 
@@ -449,7 +447,7 @@ mod tests {
         assert_eq!(both.len(), 2);
     }
 
-    fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> Rgba {
+    pub(in crate::shots) fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> Rgba {
         Rgba {
             width,
             height,

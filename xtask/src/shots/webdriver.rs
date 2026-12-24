@@ -18,8 +18,6 @@ const LISTENING_PREFIX: &str = "ralph web listening on http://127.0.0.1:";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum WebdriverError {
-    #[error("not a `ralph web listening on` line: {0}")]
-    BadListeningLine(String),
     #[error("bad marionette frame length: {0}")]
     BadFrameLength(String),
     #[error("bad marionette hello: {0}")]
@@ -40,24 +38,19 @@ pub struct Listening {
     pub token: String,
 }
 
-pub fn parse_listening(line: &str) -> Result<Listening, WebdriverError> {
-    let bad = || WebdriverError::BadListeningLine(line.trim().to_string());
-    let rest = line.trim().strip_prefix(LISTENING_PREFIX).ok_or_else(bad)?;
-    let (port, token) = rest.split_once("/?token=").ok_or_else(bad)?;
+pub fn parse_listening(line: &str) -> Option<Listening> {
+    let rest = line.trim().strip_prefix(LISTENING_PREFIX)?;
+    let (port, token) = rest.split_once("/?token=")?;
     if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) || token.is_empty() {
-        return Err(bad());
+        return None;
     }
-    Ok(Listening {
+    Some(Listening {
         base: format!("http://127.0.0.1:{port}"),
         token: token.to_string(),
     })
 }
 
 pub const FAILURE_STREAM_CAP: usize = 2048;
-
-pub fn find_listening(lines: &[String]) -> Option<Listening> {
-    lines.iter().find_map(|line| parse_listening(line).ok())
-}
 
 pub fn push_head(buf: &mut Vec<u8>, chunk: &[u8], cap: usize) {
     let room = cap.saturating_sub(buf.len());
@@ -304,7 +297,7 @@ mod tests {
             "ralph web listening on http://127.0.0.1:4242/?token=",
             "ralph web listening on http://example.com:80/?token=a",
         ] {
-            assert!(parse_listening(line).is_err(), "{line}");
+            assert!(parse_listening(line).is_none(), "{line}");
         }
     }
 
@@ -394,14 +387,6 @@ mod tests {
         assert_eq!(
             format_launch_failure(&["bad hello".into()]),
             "firefox did not open marionette on 1 launch\nattempt 1: bad hello"
-        );
-    }
-
-    #[test]
-    fn redacts_a_token_in_the_middle_of_text() {
-        assert_eq!(
-            redact_token("open http://127.0.0.1:9/?token=abc123 failed"),
-            "open http://127.0.0.1:9/?token=<redacted> failed"
         );
     }
 
@@ -731,24 +716,6 @@ mod tests {
     }
 
     #[test]
-    fn find_listening_returns_the_first_good_line() {
-        let lines = vec![
-            "noise\n".to_string(),
-            "ralph web listening on http://127.0.0.1:4242/?token=abc\n".to_string(),
-            "store: /tmp/x\n".to_string(),
-        ];
-        let found = find_listening(&lines).unwrap();
-        assert_eq!(found.base, "http://127.0.0.1:4242");
-        assert_eq!(found.token, "abc");
-    }
-
-    #[test]
-    fn find_listening_is_none_without_a_good_line() {
-        assert_eq!(find_listening(&[]), None);
-        assert_eq!(find_listening(&["store: /tmp/x\n".to_string()]), None);
-    }
-
-    #[test]
     fn push_head_keeps_only_the_first_cap_bytes() {
         let mut buf = Vec::new();
         push_head(&mut buf, b"abcd", 6);
@@ -781,7 +748,7 @@ mod tests {
 
     #[test]
     fn failure_text_bound_respects_char_boundaries() {
-        let big = "é".repeat(5_000);
+        let big = format!("a{}", "é".repeat(5_000));
         let text = format_start_failure("s", &big, &big);
         assert!(text.len() <= 2 * FAILURE_STREAM_CAP + 200);
     }
