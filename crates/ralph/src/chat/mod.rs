@@ -14,6 +14,7 @@ mod inbox;
 mod keys;
 pub(crate) mod mute;
 mod nudge;
+pub(crate) mod open;
 mod pane;
 mod prompt;
 mod queue;

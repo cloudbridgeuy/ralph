@@ -526,7 +526,11 @@ pub(super) fn open_in_editor(argv: &[String], path: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::other(NO_EDITOR))?;
     let mut command = Command::new(program);
     command.args(args).arg(path);
-    ralph_server::subprocess::default_sigttou_in(&mut command);
+    wait_for_editor(&mut command)
+}
+
+pub(super) fn wait_for_editor(command: &mut Command) -> io::Result<()> {
+    ralph_server::subprocess::default_sigttou_in(command);
     let status = command.status()?;
     if !status.success() {
         return Err(io::Error::other(format!("editor exited with {status}")));

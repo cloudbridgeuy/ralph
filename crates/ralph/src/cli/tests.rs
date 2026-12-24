@@ -950,3 +950,49 @@ fn the_earlier_argument_is_read_back() {
     };
     assert_eq!(chat.earlier, None);
 }
+
+#[test]
+fn open_accepts_a_store_and_optional_thread() {
+    let args = ["ralph", "open", "A", "--store", "/s", "--thread", "auth"];
+    assert!(Cli::try_parse_from(args).is_ok());
+}
+
+#[test]
+fn open_defaults_to_dot_ralph_under_the_supplied_cwd() {
+    use clap::CommandFactory;
+    use ralph_core::serve::{resolve_serve_store, ServeMode};
+    use std::path::{Path, PathBuf};
+    let args = ["r", "open", "A"];
+    let m = Cli::command().try_get_matches_from(args).unwrap();
+    let sub = m.subcommand_matches("open").unwrap();
+    let dir = sub.get_one::<PathBuf>("store").map(PathBuf::as_path);
+    let cwd = Path::new("/r");
+    let path = resolve_serve_store(dir, None, cwd, None, ServeMode::Utility);
+    assert_eq!(path.unwrap(), cwd.join(".ralph"));
+}
+
+#[test]
+fn open_rejects_bad_worker_ids_during_cli_parsing() {
+    let err = Cli::try_parse_from(["ralph", "open", "bad/id"]).unwrap_err();
+    assert!(err.to_string().contains("Worker id 'bad/id'"));
+}
+
+#[test]
+fn open_completion_accepts_a_store_for_thread_names() {
+    let args = ["r", "__complete-open", "threads", "--store", "/s"];
+    assert!(Cli::try_parse_from(args).is_ok());
+}
+
+#[test]
+fn open_completion_accepts_a_thread_for_live_worker_ids() {
+    let args = [
+        "r",
+        "__complete-open",
+        "workers",
+        "--thread",
+        "t",
+        "--store",
+        "/s",
+    ];
+    assert!(Cli::try_parse_from(args).is_ok());
+}

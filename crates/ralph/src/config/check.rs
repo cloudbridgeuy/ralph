@@ -72,6 +72,7 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .chain(chat.send_it_setting().1)
         .chain(chat.empty_submit_setting().1)
         .chain(chat.editor_setting().1)
+        .chain(chat.open_editor_setting().1)
         .chain(resolve_edit_mode(chat.edit_mode.as_deref()).1)
         .chain(resolve_view_pager(chat.view_pager.as_deref(), view_target).1)
         .chain(view_warning)
@@ -455,5 +456,32 @@ mod tests {
             errors("[chat.capabilities]\nworker = false\n"),
             ["unknown key: chat.capabilities.worker"]
         );
+    }
+    #[test]
+    fn open_editor_config_check_accepts_valid_and_reports_invalid() {
+        for value in ["\"nvim\"", "[\"code\", \"--wait\"]"] {
+            let content = format!("[chat]\nopen_editor = {value}\n");
+            assert!(
+                errors(&content).is_empty(),
+                "{value}: {:?}",
+                errors(&content)
+            );
+        }
+        assert!(errors("[chat]\n").is_empty());
+        for value in [
+            "true",
+            "[\"nvim\", 1]",
+            "\"  \"",
+            "[\" \"]",
+            "[]",
+            "\"bad\\u0000name\"",
+        ] {
+            let content = format!("[chat]\nopen_editor = {value}\n");
+            let reported = errors(&content);
+            assert!(
+                reported.iter().any(|error| error.contains("open_editor")),
+                "{value}: {reported:?}"
+            );
+        }
     }
 }

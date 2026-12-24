@@ -37,6 +37,19 @@ pub(super) fn editor_command(
     )
 }
 
+pub(super) fn open_editor_command(
+    chat: &ChatSection,
+    visual: Option<&str>,
+    editor: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let (configured, warning) = chat.open_editor_setting();
+    if let Some(args) = configured {
+        return (args.to_vec(), Vec::new());
+    }
+    let (argv, warnings) = editor_command(chat, visual, editor);
+    (argv, warning.into_iter().chain(warnings).collect())
+}
+
 fn path_value(path: &Path) -> Value {
     Value::String(path.display().to_string())
 }
