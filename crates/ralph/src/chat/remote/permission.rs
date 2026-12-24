@@ -215,7 +215,7 @@ impl RemoteSession {
             self.printer.line(&prompt);
         }
         loop {
-            let answer = self.pane_ask(kind, hinted)?;
+            let answer = self.pane_ask(kind, question, hinted)?;
             let bytes = answer.as_bytes();
             if !hinted || !asks_again_key(bytes) {
                 return chosen_choice(bytes);
@@ -228,9 +228,10 @@ impl RemoteSession {
         if self.typing.link.is_none() {
             return confirm_always(missing);
         }
-        self.printer.line(&always_confirm_prompt(missing));
+        let question = always_confirm_prompt(missing);
+        self.printer.line(&question);
         loop {
-            let Some(answer) = self.pane_ask(QuestionKind::YesNo, false) else {
+            let Some(answer) = self.pane_ask(QuestionKind::YesNo, &question, false) else {
                 return false;
             };
             match confirm_always_key(trim_trailing_newline(answer.as_bytes())) {

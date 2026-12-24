@@ -104,6 +104,10 @@ impl Wire {
         self.listening = Listening::Ended;
     }
 
+    pub(super) fn ended(&self) -> bool {
+        self.listening == Listening::Ended
+    }
+
     pub(super) fn next_ping_token(&mut self) -> PingToken {
         let token = self.next_ping;
         self.next_ping = token.next();
@@ -222,7 +226,7 @@ impl Wire {
     }
 
     fn poll_bar(&mut self, now: Instant) {
-        if self.listening == Listening::Ended {
+        if self.ended() {
             return;
         }
         if let Some(frame) = self.live.request(now) {
@@ -281,7 +285,7 @@ impl Wire {
     }
 
     pub(super) fn send(&mut self, frame: &str) -> Result<(), Box<dyn Error>> {
-        if self.listening == Listening::Ended || self.tcp_peer_closed() {
+        if self.ended() || self.tcp_peer_closed() {
             return Err(Loss::Unsent.into());
         }
         self.reader
@@ -301,7 +305,7 @@ impl Wire {
     }
 
     pub(super) fn drain_idle(&mut self) -> Vec<IdleStep> {
-        if self.listening == Listening::Ended {
+        if self.ended() {
             return Vec::new();
         }
         let steps = match self.reader.get_ref().set_nonblocking(true) {
