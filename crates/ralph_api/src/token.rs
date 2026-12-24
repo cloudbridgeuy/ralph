@@ -116,18 +116,14 @@ mod tests {
     }
 
     #[test]
-    fn token_is_32_lowercase_hex() {
+    fn tokens_are_32_lowercase_hex_and_differ() {
         let generated = Token::generate().unwrap();
         assert_eq!(generated.as_str().len(), 32);
         assert!(generated
             .as_str()
             .chars()
             .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
-    }
-
-    #[test]
-    fn two_tokens_differ() {
-        assert_ne!(Token::generate().unwrap(), Token::generate().unwrap());
+        assert_ne!(generated, Token::generate().unwrap());
     }
 
     #[test]
@@ -136,20 +132,16 @@ mod tests {
     }
 
     #[test]
-    fn eq_rejects_wrong_same_length() {
-        assert!(!token("abc123").matches("abc124"));
-    }
-
-    #[test]
-    fn eq_rejects_different_length() {
-        assert!(!token("abc123").matches("abc12"));
-        assert!(!token("abc123").matches("abc1234"));
-    }
-
-    #[test]
-    fn eq_rejects_empty() {
-        assert!(!token("abc123").matches(""));
-        assert!(!token("").matches(""));
+    fn matches_rejects_every_wrong_candidate() {
+        for (own, candidate) in [
+            ("abc123", "abc124"),
+            ("abc123", "abc12"),
+            ("abc123", "abc1234"),
+            ("abc123", ""),
+            ("", ""),
+        ] {
+            assert!(!token(own).matches(candidate), "{own:?} {candidate:?}");
+        }
     }
 
     #[test]
@@ -189,27 +181,25 @@ mod tests {
     }
 
     #[test]
-    fn extract_none_when_absent() {
-        assert_eq!(extract(None, "", None), None);
-        assert_eq!(extract(Some("Basic abc"), "x=1", None), None);
-    }
-
-    #[test]
-    fn extract_ignores_other_cookies() {
-        assert_eq!(
-            extract(None, "", Some("a=1; ralph_token=t0k; b=2")),
-            Some("t0k".to_string())
-        );
-        assert_eq!(extract(None, "", Some("other_ralph_token=x")), None);
-    }
-
-    #[test]
-    fn extract_odd_query_values() {
-        assert_eq!(extract(None, "token=", None), None);
-        assert_eq!(extract(None, "token", None), None);
-        assert_eq!(extract(None, "token=a=b", None), Some("a=b".to_string()));
-        assert_eq!(extract(None, "xtoken=a", None), None);
-        assert_eq!(extract(Some("Bearer "), "", None), None);
+    fn extract_odd_header_and_query_values() {
+        for (authorization, query, expected) in [
+            (None, "", None),
+            (Some("Basic abc"), "x=1", None),
+            (None, "token=", None),
+            (None, "token", None),
+            (None, "token=a=b", Some("a=b")),
+            (None, "xtoken=a", None),
+            (None, "token=a%62c", Some("a%62c")),
+            (Some("Bearer "), "", None),
+            (Some("Bearer    "), "", None),
+            (Some("Bearer   t0k  "), "", Some("t0k")),
+        ] {
+            assert_eq!(
+                extract(authorization, query, None).as_deref(),
+                expected,
+                "{authorization:?} {query:?}"
+            );
+        }
     }
 
     #[test]
@@ -222,22 +212,6 @@ mod tests {
             extract(Some("BEARER t0k"), "", None),
             Some("t0k".to_string())
         );
-    }
-
-    #[test]
-    fn extract_bearer_value_is_trimmed() {
-        assert_eq!(
-            extract(Some("Bearer   t0k  "), "", None),
-            Some("t0k".to_string())
-        );
-        assert_eq!(extract(Some("Bearer    "), "", None), None);
-    }
-
-    #[test]
-    fn extract_query_is_not_url_decoded() {
-        let extracted = extract(None, "token=a%62c", None).unwrap();
-        assert_eq!(extracted, "a%62c");
-        assert!(!token("abc").matches(&extracted));
     }
 
     #[test]
@@ -254,14 +228,6 @@ mod tests {
         assert_eq!(
             extract_tokens(None, "", &["ralph_token=w; ralph_token=t0k"], "ralph_token"),
             vec!["w".to_string(), "t0k".to_string()]
-        );
-    }
-
-    #[test]
-    fn extract_tokens_strips_cookie_quotes() {
-        assert_eq!(
-            extract_tokens(None, "", &["ralph_token=\"t0k\""], "ralph_token"),
-            vec!["t0k".to_string()]
         );
     }
 
@@ -283,27 +249,36 @@ mod tests {
     }
 
     #[test]
-    fn extract_tokens_skips_empty_cookie_values() {
-        assert!(extract_tokens(
-            None,
-            "",
-            &["ralph_token=", "ralph_token=\"\""],
-            "ralph_token"
-        )
-        .is_empty());
+    fn extract_tokens_unquotes_cookie_values_and_skips_empty_ones() {
+        for (header, expected) in [
+            ("ralph_token=\"t0k\"", vec!["t0k"]),
+            ("ralph_token=", vec![]),
+            ("ralph_token=\"\"", vec![]),
+        ] {
+            assert_eq!(
+                extract_tokens(None, "", &[header], "ralph_token"),
+                expected,
+                "{header}"
+            );
+        }
     }
 
     #[test]
     fn extract_tokens_reads_only_the_named_cookie() {
-        assert_eq!(
-            extract_tokens(None, "", &["ralph_token_8080=t0k"], "ralph_token_8080"),
-            vec!["t0k".to_string()]
-        );
-        assert!(extract_tokens(None, "", &["ralph_token_8081=t0k"], "ralph_token_8080").is_empty());
-        assert!(extract_tokens(None, "", &["ralph_token=t0k"], "ralph_token_8080").is_empty());
-        assert!(
-            extract_tokens(None, "", &["ralph_token_80800=t0k"], "ralph_token_8080").is_empty()
-        );
+        for (header, expected) in [
+            ("ralph_token_8080=t0k", vec!["t0k"]),
+            ("a=1; ralph_token_8080=t0k; b=2", vec!["t0k"]),
+            ("ralph_token_8081=t0k", vec![]),
+            ("ralph_token=t0k", vec![]),
+            ("ralph_token_80800=t0k", vec![]),
+            ("other_ralph_token_8080=t0k", vec![]),
+        ] {
+            assert_eq!(
+                extract_tokens(None, "", &[header], "ralph_token_8080"),
+                expected,
+                "{header}"
+            );
+        }
     }
 
     #[test]
