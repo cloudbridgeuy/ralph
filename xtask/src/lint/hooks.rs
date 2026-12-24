@@ -1,4 +1,5 @@
 use super::error::{LintError, Result};
+use super::git::Git;
 use crate::prelude::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -91,8 +92,9 @@ exit $EXIT_CODE
 "#;
 
 /// Get the git root directory
-fn get_git_root() -> Result<PathBuf> {
-    let output = std::process::Command::new("git")
+fn get_git_root(repository: Git<'_>) -> Result<PathBuf> {
+    let output = repository
+        .command()
         .args(["rev-parse", "--show-toplevel"])
         .output()?;
 
@@ -104,15 +106,34 @@ fn get_git_root() -> Result<PathBuf> {
     Ok(PathBuf::from(path.trim()))
 }
 
-/// Get the .git/hooks directory
-fn get_hooks_dir() -> Result<PathBuf> {
-    let git_root = get_git_root()?;
-    Ok(git_root.join(".git/hooks"))
+fn current_repository() -> Git<'static> {
+    Git {
+        dir: Path::new("."),
+        env: &[],
+    }
+}
+
+fn get_hooks_dir(repository: Git<'_>) -> Result<PathBuf> {
+    let git_root = get_git_root(repository)?;
+    let output = Git {
+        dir: &git_root,
+        ..repository
+    }
+    .command()
+    .args(["rev-parse", "--git-path", "hooks"])
+    .output()?;
+
+    if !output.status.success() {
+        return Err(LintError::NotGitRepository);
+    }
+
+    let path = String::from_utf8_lossy(&output.stdout);
+    Ok(git_root.join(path.trim()))
 }
 
 /// Get the path to the pre-commit hook
 fn get_hook_path(hook_name: &str) -> Result<PathBuf> {
-    Ok(get_hooks_dir()?.join(hook_name))
+    Ok(get_hooks_dir(current_repository())?.join(hook_name))
 }
 
 /// Install git pre-commit hooks
@@ -123,13 +144,13 @@ pub async fn install_hooks(global: &crate::Global) -> Result<()> {
     }
 
     // Check if we're in a git repository
-    let git_root = get_git_root()?;
+    let git_root = get_git_root(current_repository())?;
     if global.is_verbose() {
         aprintln!("{} Git repository: {}", p_b("Info:"), git_root.display());
     }
 
     // Create hooks directory if it doesn't exist
-    let hooks_dir = get_hooks_dir()?;
+    let hooks_dir = get_hooks_dir(current_repository())?;
     if !hooks_dir.exists() {
         if global.is_verbose() {
             aprintln!(
@@ -356,4 +377,40 @@ pub async fn test_hooks() -> Result<()> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lint::git::tests::{isolated, run};
+
+    #[test]
+    fn a_linked_worktree_uses_the_shared_hooks_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let main = root.join("main");
+        let linked = root.join("linked");
+        fs::create_dir(&main).unwrap();
+        run(&main, &["init", "-q"]);
+        run(&main, &["commit", "-qm", "base", "--allow-empty"]);
+        run(&main, &["worktree", "add", "-q", "../linked"]);
+
+        assert_eq!(
+            get_hooks_dir(isolated(&linked)).unwrap(),
+            main.join(".git/hooks")
+        );
+    }
+
+    #[test]
+    fn core_hooks_path_is_used() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        run(&root, &["init", "-q"]);
+        run(&root, &["config", "core.hooksPath", ".githooks"]);
+
+        assert_eq!(
+            get_hooks_dir(isolated(&root)).unwrap(),
+            root.join(".githooks")
+        );
+    }
 }
