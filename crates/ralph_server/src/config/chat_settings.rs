@@ -128,13 +128,34 @@ impl ChatSection {
     pub fn editor_setting(&self) -> (Option<&[String]>, Option<String>) {
         match &self.editor {
             Some(EditorSetting::Argv(argv)) => (Some(argv), None),
-            Some(EditorSetting::Invalid(_)) => (
+            Some(EditorSetting::Program(_) | EditorSetting::Invalid(_)) => (
                 None,
                 Some(
                     "[chat] editor must be a list of strings; using $VISUAL or $EDITOR".to_string(),
                 ),
             ),
             None => (None, None),
+        }
+    }
+
+    pub fn open_editor_setting(&self) -> (Option<&[String]>, Option<String>) {
+        let args = match &self.open_editor {
+            Some(EditorSetting::Argv(args)) => args.as_slice(),
+            Some(EditorSetting::Program(program)) => std::slice::from_ref(program),
+            None => return (None, None),
+            Some(EditorSetting::Invalid(_)) => &[],
+        };
+        if args
+            .first()
+            .is_some_and(|program| !program.trim().is_empty())
+            && args.iter().all(|arg| !arg.contains('\0'))
+        {
+            (Some(args), None)
+        } else {
+            (
+                None,
+                Some("[chat] open_editor requires a nonblank program or an argument list without NUL. Falling back to editor, $VISUAL or $EDITOR.".to_string()),
+            )
         }
     }
 }

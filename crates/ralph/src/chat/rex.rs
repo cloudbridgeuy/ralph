@@ -1,8 +1,9 @@
 use ralph_core::chat_view::{parse_rex_location, view_float_argv, ViewSite, REX_WHOAMI_ARGV};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 
-fn run<S: AsRef<str>>(action: &str, argv: &[S]) -> Result<String, String> {
+pub(super) fn run<S: AsRef<OsStr>>(action: &str, argv: &[S]) -> Result<String, String> {
     match Command::new("rex")
         .args(argv.iter().map(AsRef::as_ref))
         .output()

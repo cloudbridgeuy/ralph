@@ -12,6 +12,7 @@ const REDACT_KEYS: &[&str] = &[
     "usage.ledger",
     "workers.shell",
     "chat.editor",
+    "chat.open_editor",
     "chat.send_it_verify",
     "chat.mcp_servers",
     "chat.empty_prompt",

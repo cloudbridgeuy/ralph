@@ -1,3 +1,4 @@
+use crate::ansi::{fg, BOLD, RESET};
 use crate::chat::assemble::inked;
 use crate::cli::LogDetail;
 use crate::highlight::ThemeConfig;
@@ -5,9 +6,10 @@ use crate::ui_theme::UiColors;
 use chrono::Local;
 use ralph_core::chat_process::SessionKey;
 use ralph_core::code_frame::Columns;
-use ralph_core::pane_style::Line;
+use ralph_core::pane_style::{Line, Tone};
 use ralph_core::serve_log::{
-    log_line, severity, startup, ClientNo, PromptDetail, Scope, ServeEvent, Severity, TurnEnd,
+    log_line, severity, startup, ClientEvent, ClientNo, Detail, PromptDetail, Scope, ServeEvent,
+    Severity, TurnEnd,
 };
 use std::io::{self, IsTerminal, Write};
 use std::time::Instant;
@@ -32,9 +34,20 @@ impl ServeLog {
             LogDetail::Frames => true,
         }
     }
+    pub(super) fn detail(self) -> Detail {
+        match self.detail {
+            LogDetail::Frames => Detail::Frames,
+            LogDetail::Quiet | LogDetail::Events => Detail::Events,
+        }
+    }
+
+    pub(super) fn client(self, number: u64, event: ClientEvent) {
+        self.emit(Scope::Client(ClientNo(number)), ServeEvent::Client(event));
+    }
+
     pub(super) fn turn(
         self,
-        client: u64,
+        scope: Scope,
         session: SessionKey,
         input: &str,
         kind: PromptKind,
@@ -45,14 +58,11 @@ impl ServeLog {
             } else {
                 PromptDetail::Characters(input.chars().count())
             };
-            self.emit(
-                Scope::Client(ClientNo(client)),
-                ServeEvent::TurnStarted(&session, detail),
-            );
+            self.emit(scope.clone(), ServeEvent::TurnStarted(&session, detail));
         }
         TurnLog {
             log: self,
-            client,
+            scope,
             session,
             start: Instant::now(),
             completion: None,
@@ -106,12 +116,32 @@ fn surface() -> (Columns, Option<UiColors>) {
     (Columns(width), colors)
 }
 fn write_row(out: &mut impl Write, row: &Line, colors: Option<&UiColors>) -> io::Result<()> {
-    out.write_all(format!("{}\n", inked(row, colors)).as_bytes())
+    let Some(ui) = colors else {
+        return writeln!(out, "{}", row.plain());
+    };
+    let mut text = String::new();
+    for part in &row.0 {
+        match part.tone {
+            Tone::Title => {
+                text.push_str(&format!("{}{}{RESET}", fg(Some(ui.ask_header)), part.text))
+            }
+            Tone::Warning | Tone::Failed => {
+                let color = if part.tone == Tone::Warning {
+                    ui.warning
+                } else {
+                    ui.ask_error
+                };
+                text.push_str(&format!("{BOLD}{}{}{RESET}", fg(Some(color)), part.text));
+            }
+            _ => text.push_str(&inked(&Line(vec![part.clone()]), colors)),
+        }
+    }
+    writeln!(out, "{text}")
 }
 
 pub(super) struct TurnLog {
     log: ServeLog,
-    client: u64,
+    scope: Scope,
     session: SessionKey,
     start: Instant,
     completion: Option<ralph_server::chat::turn::TurnCompletion>,
@@ -134,7 +164,7 @@ impl Drop for TurnLog {
             Some(TurnCompletion::Failed) | None => TurnEnd::Failed,
         };
         self.log.emit(
-            Scope::Client(ClientNo(self.client)),
+            self.scope.clone(),
             ServeEvent::TurnEnded(&self.session, outcome, self.start.elapsed()),
         );
     }
@@ -244,4 +274,55 @@ mod tests {
             plain
         );
     }
+}
+
+#[cfg(test)]
+mod scan {
+    use super::*;
+    use crate::ansi::BOLD;
+    use ralph_core::serve_log::Failure;
+
+    #[test]
+    fn bold_only_for_alerts() {
+        for (event, bold) in [
+            (ServeEvent::Opened, false),
+            (ServeEvent::NapStarted, false),
+            (ServeEvent::Warned("handover"), true),
+            (ServeEvent::Failed(Failure::Close), true),
+        ] {
+            let row = log_line(
+                Local::now().time(),
+                &Scope::Session(SessionKey::Main),
+                &event,
+                Columns(80),
+            );
+            let mut bytes = Vec::new();
+            write_row(&mut bytes, &row, Some(&UiColors::default())).unwrap();
+            assert_eq!(String::from_utf8(bytes).unwrap().contains(BOLD), bold);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_stalled_outlet_keeps_the_first_error_after_a_second_write() {
+    use super::clients::{reported, Clients, LoggedOutlet};
+    use std::sync::Arc;
+    let clients = Arc::new(Clients::default());
+    let (server, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut outlet = LoggedOutlet::new(
+        server.into(),
+        &clients,
+        ServeLog::new(crate::cli::LogDetail::Events),
+        1,
+    );
+    let first = outlet.write_all(&vec![0; 8 << 20]).unwrap_err();
+    assert!(matches!(
+        first.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    ));
+    let next = outlet.write_all(b"later").unwrap_err();
+    assert_eq!(next.kind(), io::ErrorKind::BrokenPipe);
+    assert!(reported(&first) && reported(&next));
+    assert_eq!(outlet.finish(), Some(first.kind()));
 }

@@ -184,7 +184,9 @@ pub(super) fn standing_reply(host: &Host, writer: &Writer) -> ServerMsg {
     emit(host.log, observed);
     for text in unlisted {
         host.log.emit(Scope::Serve, ServeEvent::Warned(&text));
-        if write_frame(writer, 0, &ServerMsg::Notice { text }).is_err() {
+        if write_frame(writer, 0, &ServerMsg::Notice { text })
+            .is_err_and(|e| !super::clients::reported(&e))
+        {
             host.log
                 .emit(Scope::Serve, ServeEvent::Warned("notice not sent"));
         }

@@ -113,7 +113,7 @@ fn listener_address(text: &str) -> Option<&str> {
         let address = line
             .strip_prefix("ralph serve: listening on ")
             .or_else(|| {
-                let (at, address) = line.split_once(" ● serve listening on ")?;
+                let (at, address) = line.split_once("  ●  serve     listening on ")?;
                 chrono::NaiveTime::parse_from_str(at, "%H:%M:%S").ok()?;
                 Some(address)
             })?;
@@ -656,11 +656,11 @@ fn listener_address_requires_complete_line() {
 #[test]
 fn listener_address_accepts_a_complete_event_row() {
     assert_eq!(
-        listener_address("12:34:56 ● serve listening on /tmp/socket\n"),
+        listener_address("12:34:56  ●  serve     listening on /tmp/socket\n"),
         Some("/tmp/socket")
     );
     assert_eq!(
-        listener_address("12:34:56 ● serve listening on /tmp/socket"),
+        listener_address("12:34:56  ●  serve     listening on /tmp/socket"),
         None
     );
 }
