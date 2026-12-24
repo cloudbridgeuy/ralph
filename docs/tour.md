@@ -1,11 +1,29 @@
 # Feature tour
 
-One short stop for each thing ralph does. Each stop gives the purpose, the command to try,
-and the page to read next.
+Find an earlier decision, see where the chat lives, then check on a worker. Run `ralph` commands in your shell and slash commands inside the chat.
+
+<div class="tour">
+
+## Compressed memory
+
+A background pass called a nap builds a tree of summaries from the chat log.
+When a Claude process starts, it gets a compressed view of the chat. A live
+process keeps the conversation and gets only new log entries with the next prompt.
+You and Claude can both look up the original messages.
+
+```text
+/search timeout
+/read 16-40
+/zoom 4-7
+/recall timeout
+/rules
+```
+
+See also: [Memory](guide/memory.md), [Slash commands: Memory](slash-commands.md#memory).
 
 ## Persistent chat
 
-Bare `ralph` runs `ralph chat`: one long chat with one Claude process. The chat is stored
+Bare `ralph` runs `ralph chat`: one long chat that survives a Claude restart. The chat is stored
 under `./.ralph` in the current directory. Chats from before this default live in
 `~/.ralph/chat`; keep using them with `--store ~/.ralph/chat`.
 
@@ -16,21 +34,6 @@ ralph chat --store ~/.ralph/chat
 
 See also: [Chat session](guide/session.md), [CLI reference](cli-reference.md),
 [Slash commands](slash-commands.md).
-
-## Compressed memory
-
-A background nap pass summarizes the chat log into a tree. The model starts each turn
-with a compressed view and opens details with its `zoom` and `recall` tools. You can read
-the same memory.
-
-```text
-/read 16-40
-/zoom 4-7
-/recall timeout
-/search GUZ-709
-```
-
-See also: [Slash commands: Memory](slash-commands.md#memory).
 
 ## Background workers
 
@@ -203,3 +206,5 @@ ralph themes
 ```
 
 See also: [Configuration](configuration.md).
+
+</div>

@@ -380,6 +380,7 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         | Route::CloseThread { .. }
         | Route::Shell(_)
         | Route::ReadInbox(_)
+        | Route::DropAllInbox
         | Route::Hold(_)
         | Route::SendIt(_)
         | Route::Stage(_)

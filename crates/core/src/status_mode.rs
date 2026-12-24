@@ -1,4 +1,5 @@
 use crate::chat_status::Status;
+use crate::status_segments::{Kind, Segment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -36,6 +37,16 @@ pub fn mode(status: &Status) -> Mode {
     } else {
         Mode::Idle
     }
+}
+
+pub fn merging(mut segments: Vec<Segment>, seconds: u64) -> Vec<Segment> {
+    for segment in &mut segments {
+        if matches!(segment.kind, Kind::Mode(_)) {
+            segment.kind = Kind::Mode(Mode::Work);
+            segment.variants = vec![format!("{} {seconds}s", Mode::Work.label())];
+        }
+    }
+    segments
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub const INBOX_USAGE: &str =
-    "Usage: /inbox [next | N | list [--all] | peek N | peek --all <id> | drop N]";
+    "Usage: /inbox [next | N | list [--all] | peek N | peek --all <id> | drop N | drop --all]";
 const SEPARATOR: &str = " · ";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +291,7 @@ pub enum Route {
     ListInbox(Listing),
     PeekInbox(Pick),
     DropInbox(Position),
+    DropAllInbox,
     InboxUsage,
     Watch(WatchCommand),
     Schedule(ScheduleCommand),
@@ -439,6 +440,7 @@ impl Route {
             | Route::Shell(_)
             | Route::ReadInbox(_)
             | Route::DropInbox(_)
+            | Route::DropAllInbox
             | Route::Hold(_)
             | Route::Nudge(_)
             | Route::Direct(_)
@@ -637,6 +639,7 @@ fn inbox_route(args: &str) -> Route {
         (Some(InboxSub::Peek), [n]) => n
             .parse()
             .map_or(Route::InboxUsage, |p| Route::PeekInbox(Pick::At(p))),
+        (Some(InboxSub::Drop), ["--all"]) => Route::DropAllInbox,
         (Some(InboxSub::Drop), [n]) => n.parse().map_or(Route::InboxUsage, Route::DropInbox),
         (Some(InboxSub::Next | InboxSub::List | InboxSub::Peek | InboxSub::Drop), _) => {
             Route::InboxUsage

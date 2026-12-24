@@ -7,5 +7,12 @@ src = "docs"
 build-dir = "target/book"
 
 [output.html]
+theme = "docs/theme"
 site-url = "/ralph/"
 git-repository-url = "https://github.com/cloudbridgeuy/ralph"
+additional-css = ["docs/theme/manual.css"]
+additional-js = ["docs/theme/manual.js"]
+no-section-label = true
+
+[output.html.playground]
+runnable = false

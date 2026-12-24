@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 360" fill="none" stroke="#183993" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.3" stroke="none" fill="#768ce4"/>
+    </pattern>
+    <pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <path d="M0 0v5" stroke-width="2"/>
+    </pattern>
+    <pattern id="keys" width="17" height="12" patternUnits="userSpaceOnUse">
+      <rect x="1" y="1" width="13" height="9" rx="1.5" fill="#fcfaf1" stroke-width="1.8"/>
+    </pattern>
+    <g id="worker">
+      <rect x="5" y="5" width="76" height="59" rx="5" fill="#183993"/>
+      <rect width="76" height="59" rx="5" fill="#fffdf3"/>
+      <path d="M0 15h76M7 8h1m6 0h1m6 0h1"/>
+      <path d="m13 28 8 7-8 7m14 0h12" stroke-width="4"/>
+      <path d="M54 30h9v14h-9z" fill="#ff763b" stroke="none"/>
+    </g>
+  </defs>
+  <rect x="12" y="15" width="476" height="325" fill="url(#dots)" stroke="none" opacity=".58"/>
+  <path d="M317 141h36V65q0-10 10-10h32m-42 86v115q0 10 10 10h33m-43-107h58" stroke="#718aff" stroke-width="4"/>
+  <circle cx="353" cy="159" r="6" fill="#ff8145"/>
+  <use href="#worker" x="383" y="24"/>
+  <use href="#worker" x="405" y="128"/>
+  <use href="#worker" x="383" y="235"/>
+  <path fill="#9aaff8" d="m18 280 175-93 179 51-186 107z"/>
+  <path fill="url(#hatch)" d="m18 280 175-93 179 51-186 107z"/>
+  <path d="M79 235v-30l160 43 80-46v30l-80 48z" fill="#193a94"/>
+  <path d="M79 235v-22l160 43v24z" fill="#adc1ff"/>
+  <path d="m73 66 82-45q5-3 14-1l149 41q12 3 12 17v133q0 8-7 12l-79 45z" fill="#fbfaf0"/>
+  <path d="m241 112 85-46q4 3 4 12v133q0 8-7 12l-79 45z" fill="#9fb6ff"/>
+  <path d="m278 97 47-26v145l-47 27z" fill="url(#hatch)" stroke="none"/>
+  <path d="m263 111 56-31v28l-56 31z" fill="#adc1ff"/>
+  <path d="m270 115 42-23m-42 30 42-23m-42 30 42-23" stroke-width="3"/>
+  <g transform="matrix(1 .27 0 1 67 65)">
+    <rect width="184" height="157" rx="11" fill="#fffdf3"/>
+    <rect x="12" y="13" width="160" height="108" rx="11" fill="#b6c6fb"/>
+    <rect x="20" y="19" width="152" height="102" rx="11" fill="#294cd9"/>
+    <path d="M32 38q0-9 9-9h38" stroke="#8da9ff" stroke-width="3"/>
+    <path d="m51 52 21 17-21 17" stroke="#fffdf3" stroke-width="8"/>
+    <path d="M83 87h29" stroke="#ff995a" stroke-width="8"/>
+    <path d="M16 134h23m-23 5h23m-23 5h23m67-6h40" stroke-width="3"/>
+    <circle cx="164" cy="138" r="5" fill="#ff7b3c"/>
+  </g>
+  <path d="m24 269 59-31 164 44v12l-58 36-165-45z" fill="#b3c7ff"/>
+  <path d="m24 269 59-31 164 44-58 34z" fill="#fffdf3"/>
+  <g transform="matrix(.91 .25 -.94 .53 84 244)">
+    <rect width="153" height="48" fill="url(#keys)" stroke="none"/>
+    <rect x="35" y="37" width="81" height="9" rx="1" fill="#fffdf3" stroke-width="1.8"/>
+    <rect x="137" y="25" width="14" height="9" fill="#ff8040" stroke-width="1.8"/>
+  </g>
+  <path d="m189 316 58-34v12l-58 36z" fill="#193a94"/>
+  <path d="M26 131h26m-13-13v26m258 147h20m-10-10v20" stroke="#fc7232" stroke-width="4"/>
+</svg>

@@ -60,6 +60,7 @@ fn complete(line: &str, current: Option<&str>) -> Option<Vec<String>> {
         current: current.as_ref(),
         threads: &threads,
         workers: &workers,
+        inbox_positions: &crate::inbox::inbox_positions(2),
     };
     let found = spec_completions(line, line.len(), &facts);
     found.map(|found| texts(Some(found)))
@@ -385,4 +386,38 @@ fn web_help_and_completion_agree() {
         assert!(found.contains(&word.to_string()), "missing {word}");
     }
     assert!(crate::chat_help::help_topic(Some("web")).is_ok());
+}
+
+#[test]
+fn drop_all_is_offered_and_documented() {
+    let line = "/inbox drop --a";
+    assert_eq!(
+        texts(spec_completions(
+            line,
+            line.len(),
+            &CompletionFacts::default()
+        )),
+        ["--all"]
+    );
+    assert!(crate::chat_help::help_topic(Some("inbox"))
+        .unwrap()
+        .contains("/inbox drop --all"));
+}
+
+#[test]
+fn inbox_drop_completion_tracks_positions_and_prefixes() {
+    let empty = |line: &str| {
+        texts(spec_completions(
+            line,
+            line.len(),
+            &CompletionFacts::default(),
+        ))
+    };
+    assert_eq!(empty("/inbox drop "), ["--all"]);
+    assert_eq!(empty("/inbox drop --a"), ["--all"]);
+    assert!(empty("/inbox drop 1 ").is_empty());
+    assert!(empty("/inbox drop --all ").is_empty());
+    assert_eq!(complete("/inbox drop ", None), words(&["--all", "1", "2"]));
+    assert_eq!(complete("/inbox drop 2", None), words(&["2"]));
+    assert_eq!(complete("/inbox drop --a", None), words(&["--all"]));
 }

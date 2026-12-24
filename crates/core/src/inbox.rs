@@ -1,6 +1,8 @@
+mod drop_all;
 use crate::chat_thread_auto::is_close_report;
 use crate::worker::{chat_message, Report};
 use chrono::{DateTime, Utc};
+pub use drop_all::DropAll;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -29,6 +31,28 @@ impl FromStr for Position {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         s.parse().map(Self)
     }
+}
+
+pub fn inbox_positions(count: usize) -> Vec<Position> {
+    (0..count)
+        .map(|index| Position(NonZeroUsize::MIN.saturating_add(index)))
+        .collect()
+}
+
+pub fn listed_positions(text: &str) -> Option<Vec<Position>> {
+    if text.trim() == "No reports." {
+        return Some(Vec::new());
+    }
+    let mut positions = Vec::new();
+    for line in text.lines() {
+        let first = line.split_whitespace().next()?;
+        let position: Position = first.strip_prefix('#')?.parse().ok()?;
+        if position.index() != positions.len() {
+            return None;
+        }
+        positions.push(position);
+    }
+    (!positions.is_empty()).then_some(positions)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,23 +462,18 @@ pub fn list(entries: &[Entry], now: DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::worker::ReportStatus;
-    use crate::worker::WorkerId;
+    use crate::worker::{ReportStatus, WorkerId};
     use ids::{numbering, saved_ids};
-
     mod ids;
-
     fn name(source: &str) -> ArrivalName {
         ArrivalName::from_path(Path::new(source)).unwrap()
     }
-
     fn arrived(source: &str, report: Report) -> Arrival {
         Arrival {
             name: name(source),
             report,
         }
     }
-
     fn arrival(source: &str) -> Arrival {
         arrived(
             source,
@@ -466,15 +485,12 @@ mod tests {
             ),
         )
     }
-
     fn pos(n: usize) -> Position {
         n.to_string().parse().unwrap()
     }
-
     fn sources(ledger: &Ledger) -> Vec<&str> {
         ledger.entries.iter().map(|e| e.source.0.as_str()).collect()
     }
-
     fn entry(worker: &str, at: &str) -> Entry {
         Entry {
             id: InboxId::FIRST,
@@ -487,7 +503,6 @@ mod tests {
             ),
         }
     }
-
     fn now() -> DateTime<Utc> {
         "2026-01-10T00:00:00Z".parse().unwrap()
     }
@@ -763,6 +778,15 @@ mod tests {
                 "text": "",
             })
         );
+    }
+
+    #[test]
+    fn list_round_trips_completion_positions() {
+        for count in [0, 1, 10] {
+            let entries = vec![entry("A", "2026-01-09T23:59:30Z"); count];
+            let text = list(&entries, now());
+            assert_eq!(listed_positions(&text), Some(inbox_positions(count)));
+        }
     }
 
     #[test]
