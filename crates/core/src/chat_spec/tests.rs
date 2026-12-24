@@ -293,7 +293,7 @@ fn answer_completes_only_the_worker() {
 }
 
 #[test]
-fn only_answer_leaves_out_gone_and_unparsed_workers() {
+fn answer_and_open_leave_out_gone_and_unparsed_workers() {
     let live = RowState::Live(WorkerActivity::Running);
     let workers = [
         worker("bad_id", live),
@@ -420,4 +420,63 @@ fn inbox_drop_completion_tracks_positions_and_prefixes() {
     assert_eq!(complete("/inbox drop ", None), words(&["--all", "1", "2"]));
     assert_eq!(complete("/inbox drop 2", None), words(&["2"]));
     assert_eq!(complete("/inbox drop --a", None), words(&["--all"]));
+}
+
+#[test]
+fn tab_expands_op_to_open_with_one_space() {
+    for (line, cursor, span, spaced) in [("  /op", 5, 2..5, true), ("/op x", 3, 0..3, false)] {
+        let found = spec_completions(line, cursor, &CompletionFacts::default()).unwrap();
+        assert_eq!(found.span, span);
+        assert_eq!(texts(Some(found.clone())), ["/open"]);
+        assert_eq!(found.values[0].append_space, spaced);
+    }
+}
+
+#[test]
+fn open_offers_ids_without_subcommands_or_flags() {
+    assert_eq!(complete("/open ", None), words(&["w1", "w2"]));
+    for line in [
+        "/open --",
+        "/open --store",
+        "/open --thread",
+        "/open --changed",
+        "/open --profile",
+    ] {
+        assert_eq!(complete(line, None), None, "{line}");
+    }
+}
+
+#[test]
+fn open_filters_the_live_worker_prefix_in_this_thread() {
+    let live = RowState::Live(WorkerActivity::Idle);
+    let workers = [
+        worker("GUZ-1", live),
+        worker("GUZ-2", live),
+        worker("GUZ-1_bad", live),
+        worker("GUZ-19", RowState::Gone),
+    ];
+    let facts = CompletionFacts {
+        workers: &workers,
+        ..CompletionFacts::default()
+    };
+    let found = spec_completions("/open GUZ-1", 11, &facts).unwrap();
+    assert_eq!(found.span, 6..11);
+    assert!(!found.values[0].append_space);
+    assert_eq!(texts(Some(found)), ["GUZ-1"]);
+    let other = [worker("GUZ-12", live)];
+    let facts = CompletionFacts {
+        workers: &other,
+        ..CompletionFacts::default()
+    };
+    assert_eq!(
+        texts(spec_completions("/open GUZ-1", 11, &facts)),
+        ["GUZ-12"]
+    );
+}
+
+#[test]
+fn open_stops_after_one_worker() {
+    for line in ["/open w1 ", "/open w1 --", "/open w1 w"] {
+        assert_eq!(complete(line, None), None, "{line}");
+    }
 }

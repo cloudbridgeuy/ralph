@@ -61,6 +61,7 @@ use std::time::Duration;
 pub(super) struct TerminalLoop<'a> {
     pub(super) session: &'a Session,
     pub(super) prompt: &'a ChatPrompt,
+    pub(super) chat_config: &'a ralph_server::config::ChatSection,
     pub(super) store: &'a Store,
     pub(super) run: &'a str,
     pub(super) suggestions: &'a SuggestionCell<Suggestion>,
@@ -224,6 +225,20 @@ impl TerminalLoop<'_> {
             }
             let record = CommandRecord::for_route(&route, &typed_line);
             let ending = match route.allowing(self.keys.skills) {
+                Route::Open(parsed) => {
+                    match parsed {
+                        Ok(id) => {
+                            if let Err(error) =
+                                super::open::chat(self.store_dir, &id, self.chat_config)
+                            {
+                                println!("{error}");
+                            }
+                        }
+                        Err(error) => println!("{error}"),
+                    }
+                    self.queue_next();
+                    continue;
+                }
                 Route::Web(command) => {
                     use std::io::IsTerminal;
                     let _ = self.web.command(

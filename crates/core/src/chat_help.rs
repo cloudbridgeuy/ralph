@@ -18,6 +18,7 @@ pub enum Command {
     Schedule,
     Diff,
     Workers,
+    Open,
     Hold,
     Nudge,
     SendIt,
@@ -37,7 +38,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 23] = [
+    pub const ALL: [Command; 24] = [
         Command::Help,
         Command::Web,
         Command::Inbox,
@@ -45,6 +46,7 @@ impl Command {
         Command::Schedule,
         Command::Diff,
         Command::Workers,
+        Command::Open,
         Command::Hold,
         Command::Nudge,
         Command::SendIt,
@@ -72,6 +74,7 @@ impl Command {
             Command::Schedule => "/schedule",
             Command::Diff => "/diff",
             Command::Workers => "/workers",
+            Command::Open => "/open",
             Command::Hold => "/hold",
             Command::Nudge => "/nudge",
             Command::SendIt => "/send-it",
@@ -185,6 +188,10 @@ impl Command {
                     "words that are not now, last N, ago N or worker <id> go to git diff: /diff turn 3 passes turn 3 to git",
                 ),
             ],
+            Command::Open => &[(
+                "/open <worker>",
+                "open a live worker checkout in your editor. Waits for the current turn. Local chat only",
+            )],
             Command::Workers => &[
                 (
                     "/workers",

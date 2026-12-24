@@ -168,7 +168,9 @@ fn command_offers(
         Command::Stage => stage_offers(args),
         Command::Diff => diff_offers(args, facts),
         Command::Workers => workers_offers(args, facts),
-        Command::Answer if args.is_empty() => Offers::names(actionable_ids(facts.workers)),
+        Command::Answer | Command::Open if args.is_empty() => {
+            Offers::names(actionable_ids(facts.workers))
+        }
         Command::Read => read_offers(args),
         Command::Search if !args.is_empty() => cursor_offers(args),
         Command::Rules if args.is_empty() => every::<HistoryFlag>(),
@@ -180,6 +182,7 @@ fn command_offers(
         | Command::View
         | Command::Rerender
         | Command::Answer
+        | Command::Open
         | Command::Zoom
         | Command::Recall
         | Command::Search

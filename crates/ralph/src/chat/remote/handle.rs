@@ -122,6 +122,15 @@ fn handle_line(
     let meta = lock(&remote.stream).meta.clone();
     let skills = meta.map(|meta| meta.skills).unwrap_or_default();
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()).allowing(&skills);
+    if let Route::Open(parsed) = &route {
+        match parsed {
+            Ok(id) => remote.printer.line(&format_args!(
+                "Cannot open a worker from connected chat. Run ralph open {id} --store <DIR> [--thread <name>] on the serve host."
+            )),
+            Err(error) => remote.printer.line(error),
+        }
+        return Ok(Flow::Continue);
+    }
     if let Route::Mute(command) = route {
         return local::run_mute(remote, command);
     }

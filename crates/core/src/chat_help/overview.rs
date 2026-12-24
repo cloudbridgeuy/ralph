@@ -65,6 +65,7 @@ impl Entry {
             Entry::Command(command) => match command {
                 Command::Inbox | Command::Hold | Command::Nudge | Command::Answer => Group::Talk,
                 Command::Workers
+                | Command::Open
                 | Command::Watch
                 | Command::Schedule
                 | Command::SendIt
@@ -99,6 +100,7 @@ impl Entry {
                 "answer a worker's permission request",
                 "/answer w1 per_1 once",
             ),
+            Command::Open => brief("open a worker checkout in your editor", "/open w1"),
             Command::Workers => brief("list workers, one in detail, or costs", "/workers costs"),
             Command::Watch => brief(
                 "run a command, report when it ends",
@@ -142,7 +144,7 @@ pub fn overview_text(width: usize) -> String {
     }
     out.push('\n');
     for line in wrap(
-        "/web: local login link; /web --tailscale: add Tailscale. /web --lan: list IPs only; /web --lan <IP>: add LAN. LAN HTTP is plaintext: exposes token, cookie and store data. /web stop or client exit stops the view.",
+        "/web: login link; /web --tailscale: add Tailscale; /web --lan: list IPs; /web --lan <IP>: add LAN, plaintext HTTP that exposes token, cookie and store data.",
         width,
     ) {
         out.push_str(&line);

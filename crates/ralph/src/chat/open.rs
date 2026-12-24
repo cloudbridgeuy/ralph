@@ -126,10 +126,23 @@ pub(crate) fn run(args: OpenArgs) -> Result<()> {
     let checkout = checkout_for_worker(&store, &args.id)?;
     ralph_server::config::set_store_layer(&store);
     let config = AppConfig::load()?;
+    launch(checkout, &config.chat)
+}
+
+pub(super) fn chat(
+    store: &Path,
+    id: &WorkerId,
+    config: &ralph_server::config::ChatSection,
+) -> Result<()> {
+    let store = fs::canonicalize(store)?;
+    launch(checkout_for_worker(&store, id)?, config)
+}
+
+fn launch(checkout: Checkout, config: &ralph_server::config::ChatSection) -> Result<()> {
     let visual = std::env::var("VISUAL").ok();
     let editor = std::env::var("EDITOR").ok();
     let (argv, warnings) =
-        super::config::open_editor_command(&config.chat, visual.as_deref(), editor.as_deref());
+        super::config::open_editor_command(config, visual.as_deref(), editor.as_deref());
     for warning in warnings {
         ralph_server::warn::warn(warning);
     }
