@@ -1,6 +1,6 @@
 use super::*;
 use crate::codex_worker::resume::Resumed;
-use ralph_core::worker::{Grants, Report, ReportKind, ReportStatus};
+use ralph_core::worker::{Grants, Report, ReportKind, ReportStatus, TurnEnd};
 use tempfile::TempDir;
 
 const ASK: &str = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t1"}}"#;
@@ -59,14 +59,14 @@ fn run(mode: PermissionMode, lines: &[&str]) -> Run {
     run_after(mode, |_| {}, lines)
 }
 
-fn run_after(mode: PermissionMode, setup: impl FnOnce(&Shared), lines: &[&str]) -> Run {
+fn run_after(mode: PermissionMode, setup: impl FnOnce(&mut Shared), lines: &[&str]) -> Run {
     run_with(mode, false, setup, lines)
 }
 
 fn run_with(
     mode: PermissionMode,
     scheduled: bool,
-    setup: impl FnOnce(&Shared),
+    setup: impl FnOnce(&mut Shared),
     lines: &[&str],
 ) -> Run {
     let dir = TempDir::new().unwrap();
@@ -74,7 +74,7 @@ fn run_with(
     let sink = Sink::default();
     let events = Events::default();
     let inbox = || Inbox::new(store.join("inbox"));
-    let shared = Shared {
+    let mut shared = Shared {
         id: "w".into(),
         turns: Mutex::default(),
         stdin: Mutex::new(Some(Box::new(sink.clone()))),
@@ -93,8 +93,9 @@ fn run_with(
         expected_session: None,
         turn_seq: AtomicU64::new(0),
         usage: None,
+        changes: None,
     };
-    setup(&shared);
+    setup(&mut shared);
     let (tx, rx) = mpsc::channel();
     for line in lines {
         tx.send((*line).to_string()).unwrap();
@@ -830,4 +831,136 @@ fn a_symlinked_worktree_reads_the_transcript_of_the_resolved_path() {
         usage.transcript,
         claude_transcript_path(&config_dir, &resolved.to_string_lossy(), "sid")
     );
+}
+
+const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#;
+
+fn repo_request(snapshots: bool) -> (TempDir, SpawnRequest) {
+    let dir = TempDir::new().unwrap();
+    let worktree = dir.path().join("repo");
+    let status = Command::new("git")
+        .args(["init", "-q", "-b", "main"])
+        .arg(&worktree)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let request = SpawnRequest {
+        worktree,
+        snapshots,
+        ..spawn_request()
+    };
+    (dir, request)
+}
+
+fn turns_after(prompt: bool, closing: bool) -> (Vec<u64>, String) {
+    let (dir, request) = repo_request(true);
+    let store = dir.path().join("store");
+    let open = || worker_changes("w", &store, &request);
+    if let Some(changes) = open() {
+        changes.snapshot_turn().unwrap();
+    }
+    let setup = |shared: &mut Shared| {
+        if prompt {
+            shared.accept("task".into());
+        }
+        fs::write(request.worktree.join("changed.rs"), "one\n").unwrap();
+        shared.closing.store(closing, Ordering::SeqCst);
+    };
+    let changes = open();
+    run_after(
+        PermissionMode::Yolo,
+        |shared| {
+            shared.changes = changes;
+            setup(shared);
+        },
+        &[RESULT],
+    );
+    let Some(changes) = open() else {
+        return (Vec::new(), String::new());
+    };
+    let turns = changes.turns().unwrap();
+    let side = fs::read_dir(store.join("snapshots")).unwrap().next();
+    let diff = Command::new("git")
+        .arg("--git-dir")
+        .arg(side.unwrap().unwrap().path())
+        .args(["diff", "--name-only"])
+        .args(["refs/ralph/workers/w/turn-0", "refs/ralph/workers/w/turn-1"])
+        .output()
+        .unwrap();
+    (turns, String::from_utf8_lossy(&diff.stdout).into_owned())
+}
+
+#[test]
+fn a_finished_turn_snapshots_only_what_the_turn_changed() {
+    assert_eq!(
+        turns_after(true, false),
+        (vec![0, 1], "changed.rs\n".into())
+    );
+}
+
+#[test]
+fn a_self_started_turn_takes_a_snapshot() {
+    assert_eq!(turns_after(false, false).0, [0, 1]);
+}
+
+#[test]
+fn a_closing_worker_takes_no_snapshot() {
+    assert_eq!(turns_after(true, true).0, [0]);
+    assert_eq!(turns_after(false, true).0, [0]);
+}
+
+#[test]
+fn a_spawn_with_snapshots_off_opens_no_snapshot_store() {
+    let (dir, request) = repo_request(false);
+    assert!(worker_changes("w", dir.path(), &request).is_none());
+}
+
+#[test]
+fn a_failed_snapshot_keeps_the_turn_end() {
+    let (dir, request) = repo_request(true);
+    let store = dir.path().join("store");
+    let changes = worker_changes("w", &store, &request);
+    fs::write(&store, "not a directory").unwrap();
+    let run = run_after(
+        PermissionMode::Yolo,
+        |shared| {
+            shared.changes = changes;
+            shared.accept("task".into());
+        },
+        &[RESULT],
+    );
+    assert!(run
+        .events
+        .contains(&WorkerEvent::TurnEnded(TurnEnd::Succeeded)));
+}
+
+#[test]
+fn close_waits_for_a_snapshot_in_progress() {
+    let Run { shared, dir, .. } = run(PermissionMode::Yolo, &[]);
+    let shared = Arc::new(shared);
+    let done = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered) = mpsc::channel();
+    let (busy, finishing) = (Arc::clone(&shared), Arc::clone(&done));
+    let turn = thread::spawn(move || {
+        busy.drive(|_| {
+            entered_tx.send(()).unwrap();
+            thread::sleep(SHUTDOWN_GRACE);
+            finishing.store(true, Ordering::SeqCst);
+            Vec::new()
+        })
+    });
+    entered.recv().unwrap();
+    let mut worker = ClaudeWorker {
+        child: Command::new("true").spawn().unwrap(),
+        shared,
+        finished: mpsc::channel().1,
+        owner: dir.path().join("owner"),
+        state: HeadlessState::default(),
+        session: String::new(),
+        exit: ChildWatch::default(),
+        deadline: None,
+    };
+    worker.terminate();
+    assert!(done.load(Ordering::SeqCst), "close overtook the snapshot");
+    turn.join().unwrap();
 }
