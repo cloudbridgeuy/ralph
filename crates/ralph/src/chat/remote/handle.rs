@@ -5,7 +5,6 @@ use super::{
     local, print_or_exit, send_it_request, stage, thread_request, Flow, Reattach, RemoteSession,
     NOT_SENT,
 };
-use crate::chat::pane::Inbound;
 use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
@@ -15,10 +14,11 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
 use ralph_core::chat_memory::Trigger;
 use ralph_core::chat_pair::{QuestionKind, INFO_ONLY_IN_PANE};
+use ralph_core::chat_pane::BusyText;
 use ralph_core::chat_runs::{lands, malformed, not_served, runs, Runs};
 use ralph_core::chat_status::{route_input, EmptySubmit, Route, WebCommand};
 use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
-use ralph_core::chat_thread_auto::{settle_ask, settle_busy};
+use ralph_core::chat_thread_auto::settle_ask;
 use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
 use ralph_core::serve_close::Consent;
 use ralph_server::chat::ask::Ask;
@@ -247,19 +247,17 @@ fn handle_line(
                 cmd,
                 ThreadCmd::Switch { .. } | ThreadCmd::SwitchCreate { .. } | ThreadCmd::Main
             );
-            let busy = merge_label.map(|name| settle_busy(&name, AutoMode::Merge));
-            let merging_panel = busy.as_ref().and(remote.typing.link.as_ref());
-            if let Some(text) = busy {
-                if let Some(panel) = merging_panel {
-                    let _ = panel.to.send(Inbound::Merging(Some(text)));
-                } else {
-                    remote.printer.line(&text);
+            let busy = merge_label.map(|name| BusyText::merging(&name));
+            let sign = match (busy, remote.typing.link.as_ref()) {
+                (Some(text), Some(panel)) => Some(panel.show_busy(text)),
+                (Some(text), None) => {
+                    remote.printer.line(&text.as_str());
+                    None
                 }
-            }
+                (None, _) => None,
+            };
             let reply = remote.thread(cmd);
-            if let Some(panel) = merging_panel {
-                let _ = panel.to.send(Inbound::Merging(None));
-            }
+            drop(sign);
             match print_or_exit(remote, reply?) {
                 Flow::Continue if switches => watch(remote, None),
                 flow => Ok(flow),

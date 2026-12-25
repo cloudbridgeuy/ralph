@@ -3,7 +3,7 @@ use crate::chat::queue::{Queue, Queued};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_edit_mode::EditMode;
 use ralph_core::chat_pair::{PairId, QuestionKind};
-use ralph_core::chat_pane::Event;
+use ralph_core::chat_pane::{BusyText, Event};
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::Route;
 use ralph_core::chat_surf::Trail;
@@ -68,7 +68,7 @@ pub(in crate::chat) enum Inbound {
     },
     TurnEnded(SyncSender<Handback>),
     Watching(bool),
-    Merging(Option<String>),
+    Busy(Option<BusyText>),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -137,6 +137,11 @@ pub(in crate::chat) struct Panel {
 }
 
 impl Panel {
+    pub(in crate::chat) fn show_busy(&self, text: BusyText) -> BusySign<'_> {
+        let _ = self.to.send(Inbound::Busy(Some(text)));
+        BusySign(self)
+    }
+
     pub(in crate::chat) fn return_line(&self, line: Queued) -> bool {
         let _guard = self
             .return_gate
@@ -167,6 +172,14 @@ impl Panel {
             _ => None,
         }));
         lines
+    }
+}
+
+pub(in crate::chat) struct BusySign<'a>(&'a Panel);
+
+impl Drop for BusySign<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.to.send(Inbound::Busy(None));
     }
 }
 

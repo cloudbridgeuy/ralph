@@ -2,7 +2,7 @@ use crate::chat::mute::Alerts;
 use crate::frame::strip_ansi;
 use crate::status_theme::StatusColors;
 use ralph_core::chat_status::Status;
-use ralph_core::status_mode::merging;
+use ralph_core::status_mode::busy;
 use ralph_core::status_queue::QueueCell;
 use ralph_core::status_segments::{
     bar as segments_bar, compose, layout, segments, Context, Separator, Span,
@@ -19,7 +19,7 @@ pub(in crate::chat) struct StatusLine {
 
 pub(super) enum Running {
     Turn { queued: usize },
-    Merging { seconds: u64 },
+    Busy { seconds: u64 },
 }
 
 impl StatusLine {
@@ -29,7 +29,7 @@ impl StatusLine {
         running: Option<Running>,
         columns: u16,
     ) -> Vec<Span> {
-        if bar.is_none() && !matches!(running, Some(Running::Merging { .. })) {
+        if bar.is_none() && !matches!(running, Some(Running::Busy { .. })) {
             return Vec::new();
         }
         let columns = usize::from(columns);
@@ -48,8 +48,8 @@ impl StatusLine {
                     held: false,
                 });
             }
-            Some(Running::Merging { seconds }) => {
-                let all = merging(segments(&status, &context), seconds);
+            Some(Running::Busy { seconds }) => {
+                let all = busy(segments(&status, &context), seconds);
                 let placed = layout(&all, columns, self.separator);
                 return compose(&all, &placed, columns, self.separator);
             }

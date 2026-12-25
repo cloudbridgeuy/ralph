@@ -168,7 +168,7 @@ impl Command {
                     "the model can propose a repeating task with every: <dur> or daily HH:MM; at least 10 min for a command, 60 min for a worker; at most 5 repeating tasks; you approve it once and that covers every run; a run missed while the chat was off fires once, late, with no catch-up",
                 ),
             ],
-            Command::Tour => &[("/tour worker <id>", "write and play a checked code tour of the worker snapshots in Neovim 0.12 or newer inside Rex; one configured writer call may cost money, with writer, model and known usage shown in chat; missing or unsafe plan continues with a notice; tests are unknown without verified logs; queues separately until idle; direct local bases only, unavailable over --connect; use /diff worker <id> if unavailable")],
+            Command::Tour => &[("/tour worker <id>", "write and play a checked code tour of the worker snapshots in Neovim 0.12 or newer inside Rex; one configured writer call may cost money, with writer, model and known usage shown in chat; missing or unsafe plan continues with a notice; tests are unknown without verified logs; queues separately until idle; refuses snapshots with an unknown base; over --connect, serve writes the tour and your machine plays it; use /diff worker <id> if unavailable")],
             Command::Diff => &[
                 (
                     "/diff [last N]",
