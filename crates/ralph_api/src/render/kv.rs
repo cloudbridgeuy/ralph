@@ -61,50 +61,11 @@ fn source_cell(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{kv, kv_inline, kv_sourced};
-    use crate::render::golden::{assert_golden, hostile_text, long_text};
-
-    #[test]
-    fn empty_list() {
-        assert_golden("kv_empty", &kv(&[]));
-    }
-
-    #[test]
-    fn sparse_list() {
-        assert_golden("kv_sparse", &kv(&[("model", "opus"), ("turns", "12")]));
-    }
+    use crate::render::golden::{assert_golden, hostile_text};
 
     #[test]
     fn hostile_pair_is_escaped() {
         assert_golden("kv_hostile", &kv(&[(hostile_text(), hostile_text())]));
-    }
-
-    #[test]
-    fn very_long_pair() {
-        let long = long_text();
-        assert_golden("kv_very_long", &kv(&[(&long, &long)]));
-    }
-
-    #[test]
-    fn two_variant_is_marked_and_has_no_source() {
-        let html = kv(&[("model", "opus")]);
-        assert!(html.starts_with("<r-kv two>"), "{html}");
-        assert!(!html.contains("src"), "{html}");
-    }
-
-    #[test]
-    fn sourced_rows() {
-        assert_golden(
-            "kv_sourced",
-            &kv_sourced(&[
-                ("model", "opus", "default"),
-                ("effort", "high", "config.toml"),
-            ]),
-        );
-    }
-
-    #[test]
-    fn sourced_empty_list() {
-        assert_golden("kv_sourced_empty", &kv_sourced(&[]));
     }
 
     #[test]

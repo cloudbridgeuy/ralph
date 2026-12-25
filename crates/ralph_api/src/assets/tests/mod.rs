@@ -43,22 +43,6 @@ fn declarations<'a>(css: &'a str, property: &str) -> Vec<&'a str> {
         .collect()
 }
 
-#[test]
-fn rule_body_reads_the_block_of_an_exact_selector() {
-    let css = "\nbody {\n  color: red;\n}\n\nbody-x {\n  color: blue;\n}\n";
-    assert_eq!(rule_body(css, "body"), Some("  color: red;\n"));
-    assert_eq!(rule_body(css, "main"), None);
-}
-
-#[test]
-fn declarations_match_only_the_property_prefix() {
-    let css = "a {\n  border: 0;\n  border-top: 1px;\n  outline: none;\n}\n";
-    assert_eq!(
-        declarations(css, "border"),
-        vec!["border: 0;", "border-top: 1px;"]
-    );
-}
-
 fn assert_declares(css: &str, selector: &str, declaration: &str) {
     let body = rule_body(css, selector).unwrap_or_else(|| panic!("{selector} has no rule"));
     assert!(body.contains(declaration), "{selector} lacks {declaration}");

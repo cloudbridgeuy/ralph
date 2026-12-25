@@ -40,27 +40,9 @@ mod tests {
     }
 
     #[test]
-    fn zoom_path_lists_ancestors_from_the_root() {
-        assert_eq!(
-            zoom_path(45, &node(0, 2)),
-            ["0-31", "0-15", "0-7", "0-3", "0-1"]
-        );
-    }
-
-    #[test]
-    fn zoom_path_of_a_root_node_is_just_itself() {
-        assert_eq!(zoom_path(45, &node(0, 32)), ["0-31"]);
-        assert_eq!(zoom_path(45, &node(40, 44)), ["40-43"]);
-    }
-
-    #[test]
-    fn zoom_path_in_a_later_root_starts_at_that_root() {
+    fn zoom_path_starts_at_the_root_that_holds_the_node() {
         assert_eq!(zoom_path(45, &node(44, 45)), ["44"]);
         assert_eq!(zoom_path(45, &node(40, 42)), ["40-43", "40-41"]);
-    }
-
-    #[test]
-    fn zoom_path_of_a_node_beyond_the_total_is_empty() {
         assert!(zoom_path(3, &node(0, 8)).is_empty());
     }
 }

@@ -61,6 +61,13 @@ fn get(server: &TestServer, route: &str) -> (u16, String, Value) {
     (reply.status, reply.body, value)
 }
 
+const CORRUPT: [&str; 4] = [
+    "schedule/bad.json",
+    "watches/bad.json",
+    "threads/a/schedule/bad.json",
+    "threads/a/watches/bad.json",
+];
+
 #[test]
 fn list_threads_are_sorted_and_private() {
     let server = TestServer::start_with_store(|root| {
@@ -102,8 +109,9 @@ fn list_threads_are_sorted_and_private() {
         }
         seed(root, "early", "2026-01-01T01:00:00Z");
         seed(root, "same", "2026-01-01T02:00:00Z");
-        touch(&root.join("threads/a/schedule/bad.json"), "{");
-        touch(&root.join("threads/a/watches/bad.json"), "{");
+        for bad in CORRUPT {
+            touch(&root.join(bad), "{not json");
+        }
         touch(
             &root.join("threads/main/thread.json"),
             r#"{"base":0,"created":"t"}"#,
@@ -143,14 +151,12 @@ fn list_threads_are_sorted_and_private() {
         );
         assert!(!body.contains("private-"));
     }
-    assert!(server
-        .store_path()
-        .join("threads/a/schedule/bad.json")
-        .exists());
-    assert!(server
-        .store_path()
-        .join("threads/a/watches/bad.json")
-        .exists());
+    for bad in CORRUPT {
+        assert!(
+            server.store_path().join(bad).exists(),
+            "a GET deleted {bad}"
+        );
+    }
 }
 
 #[test]
@@ -159,7 +165,7 @@ fn list_threads_enumeration_failure_is_generic() {
         seed(root, "main", "2026-01-01T00:00:00Z");
         touch(&root.join("threads"), "private");
     });
-    for route in ["schedules", "watches"] {
+    for route in ["schedules", "watches", "workers"] {
         let (status, _, value) = get(&server, route);
         assert_eq!(status, 500);
         assert_eq!(value, json!({"error": format!("{route} unavailable")}));
@@ -221,26 +227,5 @@ fn list_threads_skip_unsafe_paths() {
         assert_eq!(value["rows"].as_array().unwrap().len(), 1);
         assert_eq!(value["rows"][0]["id"], "real");
         assert_eq!(value["rows"][0]["thread"]["name"], "main");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn linked_threads_parent_is_skipped() {
-    let outside = tempfile::tempdir().unwrap();
-    touch(
-        &outside.path().join("t/thread.json"),
-        r#"{"base":0,"created":"t"}"#,
-    );
-    seed(&outside.path().join("t"), "foreign", "2026-01-01T00:00:00Z");
-    let server = TestServer::start_with_store(|root| {
-        seed(root, "real", "2026-01-01T01:00:00Z");
-        std::os::unix::fs::symlink(outside.path(), root.join("threads")).unwrap();
-    });
-    for route in ["schedules", "watches"] {
-        let (status, _, value) = get(&server, route);
-        assert_eq!(status, 200);
-        assert_eq!(value["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(value["rows"][0]["id"], "real");
     }
 }

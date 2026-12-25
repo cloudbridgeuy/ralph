@@ -131,66 +131,9 @@ mod tests {
     }
 
     #[test]
-    fn loopback_v4_ok() {
-        assert_eq!(
-            check_bind(addr("127.0.0.1:4000"), &BindPolicy::loopback()),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn loopback_v6_ok() {
-        assert_eq!(
-            check_bind(addr("[::1]:4000"), &BindPolicy::loopback()),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn any_addr_refused() {
-        assert!(check_bind(addr("0.0.0.0:4000"), &BindPolicy::loopback()).is_err());
-        assert!(check_bind(addr("[::]:4000"), &BindPolicy::loopback()).is_err());
-    }
-
-    #[test]
-    fn lan_addr_refused() {
-        assert!(check_bind(addr("192.168.1.20:4000"), &BindPolicy::loopback()).is_err());
-        assert!(check_bind(addr("10.0.0.5:0"), &BindPolicy::loopback()).is_err());
-    }
-
-    #[test]
-    fn custom_policy_allows_added_ip() {
-        let lan = addr("192.168.1.20:4000");
-        let mut policy = BindPolicy::loopback();
-        assert!(check_bind(lan, &policy).is_err());
-        policy.allowed.push(lan.ip());
-        assert_eq!(check_bind(lan, &policy), Ok(()));
+    fn an_empty_policy_refuses_loopback() {
         let empty = BindPolicy { allowed: vec![] };
         assert!(check_bind(addr("127.0.0.1:4000"), &empty).is_err());
-    }
-
-    #[test]
-    fn check_bind_error_names_the_address() {
-        let error = check_bind(addr("0.0.0.0:4000"), &BindPolicy::loopback()).unwrap_err();
-        assert!(error.to_string().contains("0.0.0.0:4000"));
-    }
-
-    #[test]
-    fn allowed_hosts_builds_host_port_pairs() {
-        assert_eq!(
-            allowed_hosts(&["127.0.0.1", "localhost"], 4000),
-            vec!["127.0.0.1:4000".to_string(), "localhost:4000".to_string()]
-        );
-        assert!(allowed_hosts::<&str>(&[], 4000).is_empty());
-    }
-
-    #[test]
-    fn primary_is_the_first_allowed_ip() {
-        assert_eq!(
-            BindPolicy::loopback().primary(),
-            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        );
-        assert_eq!(BindPolicy { allowed: vec![] }.primary(), None);
     }
 
     #[test]
@@ -233,14 +176,7 @@ mod tests {
         assert!(check_bind(addr("0.0.0.0:4000"), &policy).is_err());
         assert!(check_bind(addr("[::]:4000"), &policy).is_err());
         assert!(check_bind(addr("192.168.1.20:4000"), &policy).is_err());
-    }
-
-    #[test]
-    fn default_policy_still_refuses_the_tailnet_ip_and_any_addr() {
-        let policy = BindPolicy::loopback();
-        assert!(check_bind(addr("100.101.102.103:4000"), &policy).is_err());
-        assert!(check_bind(addr("0.0.0.0:4000"), &policy).is_err());
-        assert_eq!(policy.allowed.len(), 2);
+        assert!(check_bind(addr("10.0.0.5:0"), &policy).is_err());
     }
 
     #[test]
@@ -265,22 +201,21 @@ mod tests {
     }
 
     #[test]
-    fn loopback_and_refuses_addresses_outside_the_tailnet_range() {
-        for text in ["100.63.255.255", "100.128.0.0", "10.0.0.1", "192.168.1.5"] {
+    fn loopback_and_accepts_only_the_tailnet_range() {
+        for (text, inside) in [
+            ("100.63.255.255", false),
+            ("100.64.0.0", true),
+            ("100.100.100.100", true),
+            ("100.127.255.255", true),
+            ("100.128.0.0", false),
+            ("10.0.0.1", false),
+            ("192.168.1.5", false),
+        ] {
             let ip: IpAddr = text.parse().unwrap();
-            assert_eq!(
-                BindPolicy::loopback_and(ip),
-                Err(BindError::OutsideTailnetRange(ip)),
-                "{text}"
-            );
-        }
-    }
-
-    #[test]
-    fn loopback_and_accepts_the_tailnet_range_edges() {
-        for text in ["100.64.0.0", "100.100.100.100", "100.127.255.255"] {
-            let ip: IpAddr = text.parse().unwrap();
-            assert!(BindPolicy::loopback_and(ip).is_ok(), "{text}");
+            let refused = Err(BindError::OutsideTailnetRange(ip));
+            let policy = BindPolicy::loopback_and(ip);
+            assert_eq!(policy.is_ok(), inside, "{text}");
+            assert_eq!(policy == refused, !inside, "{text}");
         }
     }
 

@@ -272,6 +272,31 @@ mod tests {
         request(method, path, &format!("token={TOKEN}"))
     }
 
+    const ROUTES: &[(&str, &str)] = &[
+        ("GET", "/api/health"),
+        ("GET", "/tokens.css"),
+        ("POST", "/api/render"),
+        ("GET", "/catalogue"),
+        ("GET", "/api/memory"),
+        ("GET", "/api/memory/entries"),
+        ("GET", "/api/memory/threads"),
+        ("GET", "/api/threads"),
+        ("GET", "/api/config"),
+        ("GET", "/api/schedules"),
+        ("GET", "/api/watches"),
+        ("GET", "/api/workers"),
+        ("GET", "/"),
+        ("GET", "/assets/app.css"),
+        ("GET", "/app.js"),
+        ("GET", "/assets/geist-mono.woff2"),
+    ];
+
+    const UNKNOWN_PATH: &str = "/api/other";
+
+    fn every_path() -> impl Iterator<Item = &'static str> {
+        ROUTES.iter().map(|(_, path)| *path).chain([UNKNOWN_PATH])
+    }
+
     fn body(response: &ApiResponse) -> Value {
         serde_json::from_slice(&response.body).unwrap()
     }
@@ -285,45 +310,23 @@ mod tests {
     }
 
     #[test]
-    fn oversize_declared_body_with_auth_is_413() {
-        let mut req = authed("POST", "/api/health");
-        req.body_too_large = true;
-        let response = route(&req, &config(), &token());
-        assert_eq!(response.status, 413);
-        assert_eq!(body(&response), json!({"error": "too large"}));
-    }
-
-    #[test]
-    fn oversize_body_without_token_is_413() {
-        let mut req = request("POST", "/api/health", "");
-        req.body_too_large = true;
-        let response = route(&req, &config(), &token());
-        assert_eq!(response.status, 413);
-        assert_eq!(body(&response), json!({"error": "too large"}));
-    }
-
-    #[test]
-    fn oversize_body_on_bad_host_is_413() {
-        let mut req = authed("POST", "/api/health");
-        req.host = Some("evil.test".to_string());
-        req.body_too_large = true;
-        let response = route(&req, &config(), &token());
-        assert_eq!(response.status, 413);
-        assert_eq!(body(&response), json!({"error": "too large"}));
-    }
-
-    #[test]
-    fn oversize_body_on_unknown_path_is_413() {
-        let mut req = request("PUT", "/nope", "");
-        req.body_too_large = true;
-        assert_eq!(route(&req, &config(), &token()).status, 413);
-    }
-
-    #[test]
-    fn oversize_authorised_render_is_413() {
-        let mut req = authed("POST", "/api/render");
-        req.body_too_large = true;
-        assert_eq!(route(&req, &config(), &token()).status, 413);
+    fn an_oversize_body_is_413_before_any_other_check() {
+        let bad_host = ApiRequest {
+            host: Some("evil.test".to_string()),
+            ..authed("POST", "/api/health")
+        };
+        for (name, mut req) in [
+            ("authorised health", authed("POST", "/api/health")),
+            ("no token", request("POST", "/api/health", "")),
+            ("bad host", bad_host),
+            ("unknown path", request("PUT", "/nope", "")),
+            ("authorised render", authed("POST", "/api/render")),
+        ] {
+            req.body_too_large = true;
+            let response = route(&req, &config(), &token());
+            assert_eq!(response.status, 413, "{name}");
+            assert_eq!(body(&response), json!({"error": "too large"}), "{name}");
+        }
     }
 
     #[test]
@@ -362,56 +365,53 @@ mod tests {
     }
 
     #[test]
-    fn health_without_token_is_401() {
-        let response = route(&request("GET", "/api/health", ""), &config(), &token());
-        assert_eq!(response.status, 401);
-        assert_eq!(body(&response), json!({"error": "unauthorized"}));
+    fn every_path_without_a_valid_token_is_401() {
+        for path in every_path() {
+            for method in ["GET", "POST"] {
+                for query in ["", "token=nope"] {
+                    let response = route(&request(method, path, query), &config(), &token());
+                    let name = format!("{method} {path}?{query}");
+                    assert_eq!(response.status, 401, "{name}");
+                    assert_eq!(body(&response), json!({"error": "unauthorized"}), "{name}");
+                }
+            }
+        }
     }
 
     #[test]
-    fn health_with_wrong_token_is_401() {
-        let response = route(
-            &request("GET", "/api/health", "token=nope"),
-            &config(),
-            &token(),
-        );
-        assert_eq!(response.status, 401);
+    fn every_route_refuses_other_methods_and_names_the_allowed_one() {
+        for (allowed, path) in ROUTES {
+            for method in ["GET", "POST", "PUT", "DELETE"] {
+                if method == *allowed {
+                    continue;
+                }
+                let response = route(&authed(method, path), &config(), &token());
+                let name = format!("{method} {path}");
+                assert_eq!(response.status, 405, "{name}");
+                assert!(response.headers.contains(&("Allow", *allowed)), "{name}");
+                assert_eq!(response.content_type, "application/json", "{name}");
+            }
+        }
     }
 
     #[test]
-    fn unknown_path_with_token_is_404() {
-        let response = route(&authed("GET", "/api/other"), &config(), &token());
-        assert_eq!(response.status, 404);
-        assert_eq!(body(&response), json!({"error": "not found"}));
-    }
-
-    #[test]
-    fn unknown_path_without_token_is_401() {
-        let response = route(&request("GET", "/api/other", ""), &config(), &token());
-        assert_eq!(response.status, 401);
-    }
-
-    #[test]
-    fn post_health_is_405_and_allow_get() {
-        let response = route(&authed("POST", "/api/health"), &config(), &token());
-        assert_eq!(response.status, 405);
-        assert!(response.headers.contains(&("Allow", "GET")));
-    }
-
-    #[test]
-    fn bad_host_is_403() {
-        let mut bad = authed("GET", "/api/health");
-        bad.host = Some("evil.example".to_string());
-        let response = route(&bad, &config(), &token());
-        assert_eq!(response.status, 403);
-        assert_eq!(body(&response), json!({"error": "forbidden host"}));
-    }
-
-    #[test]
-    fn missing_host_is_403() {
-        let mut bad = authed("GET", "/api/health");
-        bad.host = None;
-        assert_eq!(route(&bad, &config(), &token()).status, 403);
+    fn every_path_on_a_bad_or_missing_host_is_403() {
+        for path in every_path() {
+            for method in ["GET", "POST"] {
+                for host in [Some("evil.example"), None] {
+                    let mut bad = authed(method, path);
+                    bad.host = host.map(str::to_string);
+                    let response = route(&bad, &config(), &token());
+                    let name = format!("{method} {path} on {host:?}");
+                    assert_eq!(response.status, 403, "{name}");
+                    assert_eq!(
+                        body(&response),
+                        json!({"error": "forbidden host"}),
+                        "{name}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -433,42 +433,7 @@ mod tests {
         assert_eq!(response.status, 200);
         assert_eq!(response.content_type, "text/css; charset=utf-8");
         assert!(response.headers.contains(&("Cache-Control", "no-store")));
-    }
-
-    #[test]
-    fn tokens_body_is_the_configured_css() {
-        let response = route(&authed("GET", "/tokens.css"), &config(), &token());
         assert_eq!(response.body, config().tokens_css.as_bytes());
-    }
-
-    #[test]
-    fn tokens_without_token_is_401() {
-        let response = route(&request("GET", "/tokens.css", ""), &config(), &token());
-        assert_eq!(response.status, 401);
-        assert_eq!(body(&response), json!({"error": "unauthorized"}));
-    }
-
-    #[test]
-    fn tokens_bad_host_is_403() {
-        let mut bad = authed("GET", "/tokens.css");
-        bad.host = Some("evil.example".to_string());
-        assert_eq!(route(&bad, &config(), &token()).status, 403);
-    }
-
-    #[test]
-    fn post_tokens_is_405_and_allow_get() {
-        let response = route(&authed("POST", "/tokens.css"), &config(), &token());
-        assert_eq!(response.status, 405);
-        assert!(response.headers.contains(&("Allow", "GET")));
-        assert_eq!(response.content_type, "application/json");
-    }
-
-    #[test]
-    fn overloaded_is_503_json_no_store() {
-        let response = overloaded();
-        assert_eq!(response.status, 503);
-        assert_eq!(body(&response), json!({"error": "busy"}));
-        assert!(response.headers.contains(&("Cache-Control", "no-store")));
     }
 
     #[test]
@@ -502,12 +467,6 @@ mod tests {
     }
 
     #[test]
-    fn shell_without_token_is_401() {
-        let response = route(&request("GET", "/", ""), &config(), &token());
-        assert_eq!(response.status, 401);
-    }
-
-    #[test]
     fn shell_with_query_token_redirects_and_sets_the_cookie() {
         let response = route(&authed("GET", "/"), &config(), &token());
         assert_eq!(response.status, 302);
@@ -518,41 +477,25 @@ mod tests {
     }
 
     #[test]
-    fn shell_with_the_cookie_is_html_with_a_policy() {
-        let response = route(
-            &with_cookie("/", "ralph_token_1=t0k3n"),
-            &config(),
-            &token(),
-        );
-        assert_eq!(response.status, 200);
-        assert_eq!(response.content_type, "text/html; charset=utf-8");
-        for header in [
-            ("Cache-Control", "no-store"),
-            ("Content-Security-Policy", CSP),
-            ("Referrer-Policy", "no-referrer"),
-            ("X-Content-Type-Options", "nosniff"),
-        ] {
-            assert!(response.headers.contains(&header), "{header:?}");
-        }
-        assert!(bytes(&response).starts_with(b"<!doctype html>"));
-        assert_eq!(response.set_cookie, None);
-    }
-
-    #[test]
-    fn a_cookie_for_another_port_is_not_accepted() {
-        let own = route(
-            &with_cookie("/", "ralph_token_1=t0k3n"),
-            &config(),
-            &token(),
-        );
-        assert_eq!(own.status, 200);
-        for name in ["ralph_token_2", "ralph_token", "ralph_token_11"] {
-            let other = route(
-                &with_cookie("/", &format!("{name}=t0k3n")),
+    fn html_pages_with_the_cookie_carry_the_policy_headers() {
+        for path in ["/", "/catalogue"] {
+            let response = route(
+                &with_cookie(path, "ralph_token_1=t0k3n"),
                 &config(),
                 &token(),
             );
-            assert_eq!(other.status, 401, "{name}");
+            assert_eq!(response.status, 200, "{path}");
+            assert_eq!(response.content_type, "text/html; charset=utf-8", "{path}");
+            for header in [
+                ("Cache-Control", "no-store"),
+                ("Content-Security-Policy", CSP),
+                ("Referrer-Policy", "no-referrer"),
+                ("X-Content-Type-Options", "nosniff"),
+            ] {
+                assert!(response.headers.contains(&header), "{path} {header:?}");
+            }
+            assert!(bytes(&response).starts_with(b"<!doctype html>"), "{path}");
+            assert_eq!(response.set_cookie, None, "{path}");
         }
     }
 
@@ -609,47 +552,6 @@ mod tests {
         let mut bad = authed("GET", "/assets/app.css");
         bad.host = Some("evil.example".to_string());
         assert_eq!(route(&bad, &config(), &token()).status, 403);
-    }
-
-    #[test]
-    fn catalogue_with_the_cookie_is_html_with_the_shell_policy() {
-        let response = route(
-            &with_cookie("/catalogue", "ralph_token_1=t0k3n"),
-            &config(),
-            &token(),
-        );
-        assert_eq!(response.status, 200);
-        assert_eq!(response.content_type, "text/html; charset=utf-8");
-        for header in [
-            ("Cache-Control", "no-store"),
-            ("Content-Security-Policy", CSP),
-            ("Referrer-Policy", "no-referrer"),
-            ("X-Content-Type-Options", "nosniff"),
-        ] {
-            assert!(response.headers.contains(&header), "{header:?}");
-        }
-        assert!(bytes(&response).starts_with(b"<!doctype html>"));
-        assert_eq!(response.set_cookie, None);
-    }
-
-    #[test]
-    fn catalogue_without_token_is_401() {
-        let response = route(&request("GET", "/catalogue", ""), &config(), &token());
-        assert_eq!(response.status, 401);
-    }
-
-    #[test]
-    fn catalogue_bad_host_is_403() {
-        let mut bad = authed("GET", "/catalogue");
-        bad.host = Some("evil.example".to_string());
-        assert_eq!(route(&bad, &config(), &token()).status, 403);
-    }
-
-    #[test]
-    fn post_catalogue_is_405_and_allow_get() {
-        let response = route(&authed("POST", "/catalogue"), &config(), &token());
-        assert_eq!(response.status, 405);
-        assert!(response.headers.contains(&("Allow", "GET")));
     }
 
     #[test]

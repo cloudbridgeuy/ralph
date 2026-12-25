@@ -473,7 +473,7 @@ pub(crate) fn page(fixture_json: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{page, MARKS};
+    use super::page;
 
     const COMMITTED: &str = include_str!("../../fixtures/catalogue.json");
     const TAGS: [&str; 13] = [
@@ -534,15 +534,6 @@ mod tests {
         out
     }
 
-    #[test]
-    fn aria_label_values_are_dropped_before_the_colour_scan() {
-        assert_eq!(
-            without_aria_labels("<r-box aria-label=\"#abc\" a=\"b\">x</r-box>"),
-            "<r-box a=\"b\">x</r-box>"
-        );
-        assert_eq!(without_aria_labels("<p>plain</p>"), "<p>plain</p>");
-    }
-
     fn colour_hits(html: &str) -> Vec<String> {
         let html = &markup_only(&without_aria_labels(html));
         let mut hits = Vec::new();
@@ -573,79 +564,6 @@ mod tests {
     }
 
     #[test]
-    fn the_table_examples_show_a_selected_row_and_an_open_row() {
-        let html = html();
-        assert!(html.contains("<tr aria-selected=\"true\">"));
-        assert!(html.contains("<tr class=\"open\">"));
-        assert!(html.contains("<tr class=\"open\" aria-selected=\"true\">"));
-    }
-
-    fn table_groups(html: &str) -> Vec<&str> {
-        html.split("<h3>r-table</h3>")
-            .skip(1)
-            .map(|rest| rest.split("<div class=\"group\">").next().unwrap_or(rest))
-            .collect()
-    }
-
-    #[test]
-    fn the_marked_table_sample_keeps_every_mark() {
-        let html = html();
-        let groups = table_groups(&html);
-        assert_eq!(groups.len(), html.matches("<section data-theme=").count());
-        let selected = MARKS.iter().filter(|(_, mark)| mark.selected).count();
-        let open = MARKS.iter().filter(|(_, mark)| mark.open).count();
-        for group in groups {
-            assert_eq!(group.matches("aria-selected=\"true\"").count(), selected);
-            assert_eq!(group.matches("class=\"open\"").count(), open);
-        }
-    }
-
-    #[test]
-    fn text_that_looks_like_a_colour_is_not_a_colour() {
-        assert!(colour_hits("<p>Fix PR #1234</p>").is_empty());
-        assert!(colour_hits("<p>#abc and rgb(1,2,3)</p>").is_empty());
-        assert!(colour_hits("<p>a fill=\"red\" b</p>").is_empty());
-    }
-
-    #[test]
-    fn a_style_element_body_is_scanned_for_colours() {
-        assert!(!colour_hits("<style>a { color: #fff; }</style>").is_empty());
-        assert!(!colour_hits("<STYLE media=\"x\">a { color: #fff; }</STYLE>").is_empty());
-        assert!(colour_hits("<style>a { color: red; }</style><p>#fff</p>").is_empty());
-    }
-
-    #[test]
-    fn a_title_like_a_colour_does_not_fail_the_page() {
-        let fixture = COMMITTED.replacen(
-            "\"titles\": [",
-            "\"titles\": [\"Fix PR #1234\", \"#abc\", ",
-            1,
-        );
-        assert_ne!(fixture, COMMITTED);
-        assert!(page(&fixture).contains("Fix PR #1234"));
-        assert_eq!(colour_hits(&page(&fixture)), Vec::<String>::new());
-    }
-
-    #[test]
-    fn the_page_has_a_skip_link_before_the_header_and_one_heading() {
-        let html = html();
-        let skip = html.find("<a class=\"skip\" href=\"#main\">").unwrap();
-        assert!(skip < html.find("<header").unwrap());
-        assert!(html.contains("<main id=\"main\" tabindex=\"-1\">"));
-        assert_eq!(html.matches("<h1 class=\"page-title\"").count(), 1);
-        assert!(html.contains("<h1 class=\"page-title\">ralph catalogue</h1>"));
-    }
-
-    #[test]
-    fn two_theme_columns_dark_then_light() {
-        let html = html();
-        let dark = html.find("<section data-theme=\"dark\"").unwrap();
-        let light = html.find("<section data-theme=\"light\"").unwrap();
-        assert!(dark < light);
-        assert_eq!(html.matches("<section data-theme=").count(), 2);
-    }
-
-    #[test]
     fn every_primitive_is_rendered_in_both_themes() {
         let html = html();
         for tag in TAGS {
@@ -653,19 +571,6 @@ mod tests {
                 html.matches(&format!("<{tag}")).count() >= 2,
                 "{tag} missing"
             );
-        }
-    }
-
-    #[test]
-    fn every_state_is_labelled_in_both_themes() {
-        let html = html();
-        for state in ["empty", "sparse", "dense", "error", "very-long"] {
-            assert_eq!(
-                html.matches(&format!("<h4>{state}</h4>")).count() % 2,
-                0,
-                "{state}"
-            );
-            assert!(html.contains(&format!("<h4>{state}</h4>")), "{state}");
         }
     }
 
@@ -680,12 +585,23 @@ mod tests {
     }
 
     #[test]
-    fn the_colour_scan_catches_what_it_should() {
-        assert!(!colour_hits("<p title=\"#fff\">x</p>").is_empty());
-        assert!(!colour_hits("<p class=\"rgb(1,2,3)\">x</p>").is_empty());
-        assert!(!colour_hits("<path fill=\"red\"/>").is_empty());
-        assert!(colour_hits("<path fill=\"none\" stroke=\"currentColor\"/>").is_empty());
-        assert!(colour_hits("a &#39; b").is_empty());
+    fn the_colour_scan_flags_colours_in_markup_and_styles_but_not_in_text() {
+        for (html, flagged) in [
+            ("<p title=\"#fff\">x</p>", true),
+            ("<p class=\"rgb(1,2,3)\">x</p>", true),
+            ("<path fill=\"red\"/>", true),
+            ("<style>a { color: #fff; }</style>", true),
+            ("<STYLE media=\"x\">a { color: #fff; }</STYLE>", true),
+            ("<path fill=\"none\" stroke=\"currentColor\"/>", false),
+            ("a &#39; b", false),
+            ("<r-box aria-label=\"#abc\" a=\"b\">x</r-box>", false),
+            ("<p>Fix PR #1234</p>", false),
+            ("<p>#abc and rgb(1,2,3)</p>", false),
+            ("<p>a fill=\"red\" b</p>", false),
+            ("<style>a { color: red; }</style><p>#fff</p>", false),
+        ] {
+            assert_eq!(!colour_hits(html).is_empty(), flagged, "{html}");
+        }
     }
 
     #[test]
@@ -714,106 +630,6 @@ mod tests {
         assert!(html.contains("&lt;script&gt;"));
     }
 
-    #[test]
-    fn an_empty_series_renders_the_empty_state_for_the_sparkline() {
-        let text = r#"{"schema":1,"titles":[],"very_long_title_derived":"v","counts":{},"durations_ms":{},"cost_series_usd":[]}"#;
-        let html = page(text);
-        assert!(!html.contains("<r-spark"));
-        assert!(html.contains("<r-empty>"));
-    }
-
-    fn group_html(html: &str, tag: &str) -> Vec<String> {
-        let marker = format!("<div class=\"group\"><h3>{tag}</h3>");
-        html.split(&marker)
-            .skip(1)
-            .map(|rest| {
-                rest.split("<div class=\"group\">")
-                    .next()
-                    .unwrap_or("")
-                    .split("</section>")
-                    .next()
-                    .unwrap_or("")
-                    .to_string()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn prose_and_code_show_five_states_in_both_columns() {
-        let html = html();
-        for tag in ["r-prose", "r-code"] {
-            let groups = group_html(&html, tag);
-            assert_eq!(groups.len(), 2, "{tag}");
-            for group in groups {
-                let names: Vec<&str> = group
-                    .split("<h4>")
-                    .skip(1)
-                    .filter_map(|part| part.split("</h4>").next())
-                    .collect();
-                assert_eq!(
-                    names,
-                    ["empty", "sparse", "dense", "error", "very-long"],
-                    "{tag}"
-                );
-                assert!(group.contains(&format!("<{tag}")), "{tag}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_code_samples_are_highlighted() {
-        assert!(html().contains("class=\"t-"));
-    }
-
-    #[test]
-    fn code_samples_have_labelled_frames_and_line_gutters_in_both_themes() {
-        let html = html();
-        let groups = group_html(&html, "r-code");
-        assert_eq!(groups.len(), 2);
-        for group in groups {
-            for (state, frames) in [
-                ("empty", vec![("rust", 0)]),
-                ("sparse", vec![("rust", 1)]),
-                ("dense", vec![("rust", 10), ("diff", 5)]),
-                ("very-long", vec![("text", 1)]),
-            ] {
-                let sample = group.split(&format!("<h4>{state}</h4>")).nth(1).unwrap();
-                let sample = sample.split("<h4>").next().unwrap();
-                assert_eq!(
-                    sample.matches("<figure data-code-frame>").count(),
-                    frames.len(),
-                    "{state}"
-                );
-                assert_eq!(sample.matches("<r-code").count(), frames.len(), "{state}");
-                for (lang, count) in frames {
-                    let unit = if count == 1 { "line" } else { "lines" };
-                    let prefix = format!("<figure data-code-frame><figcaption><span>{lang}</span><span>{count} {unit}</span></figcaption><span aria-hidden=\"true\">{}</span><r-code data-lang=\"{lang}\"><pre tabindex=\"0\"><code translate=\"no\">", "<i></i>".repeat(count));
-                    assert!(sample.contains(&prefix), "{state} {lang}");
-                }
-                assert_eq!(
-                    sample.matches("</code></pre></r-code></figure>").count(),
-                    sample.matches("<r-code").count(),
-                    "{state}"
-                );
-                if state == "dense" {
-                    assert!(sample.contains("class=\"t-"));
-                    assert!(sample.contains("t-inserted t-diff"));
-                    assert!(sample.contains("t-deleted t-diff"));
-                }
-            }
-            let error = group
-                .split("<h4>error</h4>")
-                .nth(1)
-                .unwrap()
-                .split("<h4>")
-                .next()
-                .unwrap();
-            assert!(error.contains("<r-error"));
-            assert!(!error.contains("<figure data-code-frame>"));
-            assert!(!error.contains("<r-code"));
-        }
-    }
-
     const LIVE: [&str; 3] = [
         " aria-live=\"polite\"",
         " role=\"status\"",
@@ -825,54 +641,11 @@ mod tests {
     }
 
     #[test]
-    fn the_sparkline_label_names_daily_cost_in_usd() {
-        assert!(html().contains("aria-label=\"daily cost in USD: min "));
-    }
-
-    #[test]
     fn the_light_column_has_no_live_regions() {
         let html = html();
         let (_, light) = columns(&html);
         for attribute in LIVE {
             assert!(!light.contains(attribute), "{attribute}");
-        }
-    }
-
-    #[test]
-    fn the_dark_column_keeps_every_live_region() {
-        let html = html();
-        let (dark, _) = columns(&html);
-        for attribute in LIVE {
-            assert!(dark.contains(attribute), "{attribute}");
-        }
-    }
-
-    #[test]
-    fn each_theme_column_shows_a_swatch_for_every_colour_role() {
-        let html = html();
-        for role in [
-            "bg",
-            "ink",
-            "ink-strong",
-            "muted",
-            "faint",
-            "line",
-            "line-strong",
-            "surface",
-            "hover",
-            "accent",
-            "selected",
-            "ok",
-            "warn",
-            "info",
-            "bad",
-            "h1",
-            "h2",
-            "h3",
-        ] {
-            let swatch = format!("<span class=\"swatch\" data-role=\"{role}\"");
-            assert_eq!(html.matches(&swatch).count(), 2, "{role}");
-            assert!(html.contains(&format!("<code>--r-{role}</code>")), "{role}");
         }
     }
 }

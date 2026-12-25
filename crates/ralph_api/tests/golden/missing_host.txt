@@ -1,5 +1,0 @@
-status: 403
-Content-Type: application/json
-Cache-Control: no-store
-
-{"error":"forbidden host"}

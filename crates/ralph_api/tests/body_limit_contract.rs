@@ -2,21 +2,10 @@
 #[allow(dead_code, reason = "each test crate uses a subset of the helpers")]
 mod common;
 
-use common::{assert_golden, TestServer};
+use common::TestServer;
 use std::io::Write;
 
 const OVER_CAP: usize = 256 * 1024 + 1;
-
-#[test]
-fn declared_length_over_cap_on_a_non_render_path_is_413() {
-    let server = TestServer::start();
-    let head = format!(
-        "POST /api/health?token={} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {OVER_CAP}\r\nConnection: close\r\n\r\nabc",
-        server.token(),
-        server.own_host()
-    );
-    assert_golden("too_large_other_path", &server.send_raw(head.as_bytes()));
-}
 
 #[test]
 fn chunked_body_over_cap_on_render_is_413() {

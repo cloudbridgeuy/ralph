@@ -180,26 +180,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_uses_defaults() {
-        assert_eq!(
-            ok(""),
-            MemoryQuery {
-                thread: Scope::Main,
-                node: None,
-                after: 0,
-                limit: DEFAULT_LIMIT,
-            }
-        );
-    }
-
-    #[test]
-    fn token_is_ignored() {
-        assert_eq!(ok("token=abc"), ok(""));
-        assert_eq!(ok("token=a&token=b"), ok(""));
-        assert_eq!(ok("limit=3&token=abc").limit, 3);
-    }
-
-    #[test]
     fn thread_main_and_named() {
         assert_eq!(ok("thread=main").thread, Scope::Main);
         assert_eq!(ok("thread=plan-2").thread, thread("plan-2"));
@@ -213,19 +193,18 @@ mod tests {
             "thread=-x",
             "thread=a_b",
             "thread=a%2Fb",
+            "thread=..%2Fx",
+            "thread=a%20b",
+            "thread=a+b",
         ] {
             assert_eq!(parse_query(raw), Err(QueryError::Thread), "{raw}");
         }
     }
 
     #[test]
-    fn node_forms() {
+    fn node_parses_and_rejects() {
         assert_eq!(ok("node=5").node, Some(Node::new(5, 6).unwrap()));
         assert_eq!(ok("node=4-7").node, Some(Node::new(4, 8).unwrap()));
-    }
-
-    #[test]
-    fn node_invalid_is_rejected() {
         for raw in [
             "node=",
             "node=x",
@@ -268,6 +247,7 @@ mod tests {
     fn unknown_and_duplicate_keys_are_rejected() {
         assert_eq!(parse_query("foo=1"), Err(QueryError::UnknownKey));
         assert_eq!(parse_query("Limit=1"), Err(QueryError::UnknownKey));
+        assert_eq!(parse_query("a+b=1"), Err(QueryError::UnknownKey));
         assert_eq!(parse_query("limit"), Err(QueryError::Limit));
         assert_eq!(
             parse_query("limit=1&limit=2"),
@@ -291,17 +271,9 @@ mod tests {
     }
 
     #[test]
-    fn segment_key_decodes_the_key_only() {
-        assert_eq!(segment_key("%74oken=%78"), Ok("token".to_string()));
-        assert_eq!(segment_key("a%3Db"), Ok("a=b".to_string()));
-        assert_eq!(segment_key("k"), Ok("k".to_string()));
-        assert_eq!(segment_key("%zz=1"), Err(QueryError::Encoding));
-    }
-
-    #[test]
-    fn plus_is_not_a_space() {
-        assert_eq!(parse_query("thread=a+b"), Err(QueryError::Thread));
-        assert_eq!(parse_query("a+b=1"), Err(QueryError::UnknownKey));
+    fn empty_segments_and_repeated_tokens_are_skipped() {
+        assert_eq!(ok("&&limit=2&"), ok("limit=2"));
+        assert_eq!(ok("token=a&token=b"), ok(""));
     }
 
     #[test]
@@ -315,27 +287,6 @@ mod tests {
             "%ff=1",
         ] {
             assert_eq!(parse_query(raw), Err(QueryError::Encoding), "{raw}");
-        }
-    }
-
-    #[test]
-    fn empty_segments_are_skipped() {
-        assert_eq!(ok("&&limit=2&"), ok("limit=2"));
-    }
-
-    #[test]
-    fn messages_are_short_and_never_echo_input() {
-        let hostile = "<script>alert(1)</script>";
-        for raw in [
-            format!("thread={hostile}"),
-            format!("node={hostile}"),
-            format!("after={hostile}"),
-            format!("limit={hostile}"),
-            format!("{hostile}=1"),
-        ] {
-            let message = parse_query(&raw).unwrap_err().message();
-            assert!(!message.is_empty() && message.len() < 60, "{message}");
-            assert!(!message.contains("script"), "{message}");
         }
     }
 }

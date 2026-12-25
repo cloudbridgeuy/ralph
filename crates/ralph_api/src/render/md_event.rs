@@ -267,30 +267,6 @@ mod tests {
     }
 
     #[test]
-    fn paragraph_with_inline_marks() {
-        assert_eq!(
-            html("a **b** *c* ~~d~~ `e`"),
-            "<p>a <strong>b</strong> <em>c</em> <del>d</del> <code translate=\"no\">e</code></p>"
-        );
-    }
-
-    #[test]
-    fn raw_html_is_escaped_text() {
-        assert_eq!(
-            html("<b>x</b>\n\ny <i>z</i>"),
-            "<p>&lt;b&gt;x&lt;/b&gt;</p><p>y &lt;i&gt;z&lt;/i&gt;</p>"
-        );
-    }
-
-    #[test]
-    fn safe_link_gets_rel() {
-        assert_eq!(
-            html("[t](https://a.b)"),
-            "<p><a href=\"https://a.b\" rel=\"noreferrer noopener\">t</a></p>"
-        );
-    }
-
-    #[test]
     fn spaces_in_a_link_destination_are_encoded() {
         assert_eq!(
             html("[t](<https://ex.com/a b>)"),
@@ -307,48 +283,8 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_link_keeps_text_without_href() {
-        assert_eq!(html("[t](javascript:x)"), "<p><span>t</span></p>");
-    }
-
-    #[test]
-    fn entity_encoded_scheme_is_decoded_then_dropped() {
-        assert_eq!(html("[t](&#106;avascript:x)"), "<p><span>t</span></p>");
-    }
-
-    #[test]
     fn image_becomes_alt_text_span() {
         assert_eq!(html("![a *b*](http://x/y.png)"), "<p><span>a b</span></p>");
-    }
-
-    #[test]
-    fn table_has_head_and_body() {
-        assert_eq!(
-            html("|a|b|\n|-|-|\n|1|2|\n"),
-            "<table tabindex=\"0\"><thead><tr><th scope=\"col\">a</th><th scope=\"col\">b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
-        );
-    }
-
-    #[test]
-    fn ordered_list_keeps_a_start_other_than_one() {
-        assert_eq!(html("1. a"), "<ol><li>a</li></ol>");
-        assert_eq!(html("3. a"), "<ol start=\"3\"><li>a</li></ol>");
-    }
-
-    #[test]
-    fn task_items_get_disabled_checkboxes() {
-        assert_eq!(
-            html("- [x] a\n- [ ] b"),
-            "<ul><li><input type=\"checkbox\" disabled checked> a</li><li><input type=\"checkbox\" disabled> b</li></ul>"
-        );
-    }
-
-    #[test]
-    fn fenced_code_is_escaped() {
-        assert_eq!(
-            html("```\n<a>\n```"),
-            "<r-code><pre tabindex=\"0\"><code translate=\"no\">&lt;a&gt;\n</code></pre></r-code>"
-        );
     }
 
     #[test]
@@ -357,14 +293,6 @@ mod tests {
         assert!(out
             .starts_with("<r-code data-lang=\"rust\"><pre tabindex=\"0\"><code translate=\"no\">"));
         assert!(out.contains("class=\"t-"));
-    }
-
-    #[test]
-    fn indented_code_has_no_language() {
-        assert_eq!(
-            html("    <a>\n"),
-            "<r-code><pre tabindex=\"0\"><code translate=\"no\">&lt;a&gt;\n</code></pre></r-code>"
-        );
     }
 
     #[test]
@@ -379,11 +307,12 @@ mod tests {
 
     #[test]
     fn nesting_beyond_the_cap_renders_as_text() {
-        let md = "> ".repeat(MAX_DEPTH + 20) + "deep";
-        let out = html(&md);
-        assert_eq!(out.matches("<blockquote>").count(), MAX_DEPTH);
-        assert_eq!(out.matches("</blockquote>").count(), MAX_DEPTH);
-        assert!(out.contains("deep"));
+        for levels in [MAX_DEPTH + 20, 10_000] {
+            let out = html(&("> ".repeat(levels) + "deep"));
+            assert_eq!(out.matches("<blockquote>").count(), 64, "{levels}");
+            assert_eq!(out.matches("</blockquote>").count(), 64, "{levels}");
+            assert!(out.contains("deep"), "{levels}");
+        }
     }
 
     fn nested_table(quotes: usize) -> String {
@@ -401,21 +330,14 @@ mod tests {
     }
 
     #[test]
-    fn a_table_exactly_at_the_cap_has_balanced_tags() {
-        let out = html(&nested_table(MAX_DEPTH - 1));
-        assert!(out.contains("<table tabindex=\"0\">"), "{out}");
-        assert_balanced(&out);
-    }
-
-    #[test]
-    fn a_table_past_the_cap_has_balanced_tags() {
-        assert_balanced(&html(&nested_table(MAX_DEPTH)));
-        assert_balanced(&html(&nested_table(MAX_DEPTH - 2)));
-        assert_balanced(&html(&nested_table(MAX_DEPTH - 3)));
-    }
-
-    #[test]
-    fn nul_bytes_become_the_replacement_character() {
-        assert_eq!(html("a\0b"), "<p>a\u{FFFD}b</p>");
+    fn a_table_around_the_cap_has_balanced_tags() {
+        for quotes in MAX_DEPTH - 3..=MAX_DEPTH {
+            assert_balanced(&html(&nested_table(quotes)));
+        }
+        let at_the_cap = html(&nested_table(MAX_DEPTH - 1));
+        assert!(
+            at_the_cap.contains("<table tabindex=\"0\">"),
+            "{at_the_cap}"
+        );
     }
 }

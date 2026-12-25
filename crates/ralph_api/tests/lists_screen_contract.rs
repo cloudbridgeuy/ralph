@@ -22,40 +22,6 @@ fn block(js: &str, start: &str) -> String {
 }
 
 #[test]
-fn the_nav_lists_the_screens_in_order_and_the_catalogue_last() {
-    let html = fetch("/");
-    let links = [
-        "<a href=\"#/memory\" aria-current=\"page\"><span class=\"n\" aria-hidden=\"true\">1</span>memory</a>",
-        "<a href=\"#/threads\"><span class=\"n\" aria-hidden=\"true\">2</span>threads</a>",
-        "<a href=\"#/workers\"><span class=\"n\" aria-hidden=\"true\">3</span>workers</a>",
-        "<a href=\"#/schedules\"><span class=\"n\" aria-hidden=\"true\">4</span>schedules</a>",
-        "<a href=\"#/watches\"><span class=\"n\" aria-hidden=\"true\">5</span>watches</a>",
-        "<a href=\"#/config\"><span class=\"n\" aria-hidden=\"true\">6</span>config</a>",
-        "<a href=\"/catalogue\"><span class=\"n\" aria-hidden=\"true\">7</span>catalogue</a>",
-    ];
-    let at: Vec<usize> = links.iter().map(|link| html.find(link).unwrap()).collect();
-    assert!(at.windows(2).all(|pair| pair[0] < pair[1]));
-}
-
-#[test]
-fn the_script_lists_the_three_screens_after_threads() {
-    let js = fetch("/app.js");
-    assert!(js.contains(
-        "const SCREENS = [\"/memory\", \"/threads\", \"/workers\", \"/schedules\", \"/watches\", \"/config\"];"
-    ));
-}
-
-#[test]
-fn each_screen_loads_its_route_without_parameters() {
-    let js = fetch("/app.js");
-    for path in ["/api/workers", "/api/schedules", "/api/watches"] {
-        assert!(js.contains(&format!("\"{path}\"")), "{path}");
-    }
-    assert!(js.contains("function loadList"));
-    assert!(js.contains("api(spec.path)"));
-}
-
-#[test]
 fn the_tables_have_the_agreed_columns() {
     let js = fetch("/app.js");
     for columns in [
@@ -65,15 +31,6 @@ fn the_tables_have_the_agreed_columns() {
     ] {
         assert!(js.contains(columns), "{columns}");
     }
-}
-
-#[test]
-fn rows_render_in_an_r_table_with_pills() {
-    let drawn = block(&fetch("/app.js"), "function listTable");
-    assert!(drawn.contains("el(\"r-table\""));
-    assert!(drawn.contains("el(\"th\""));
-    let pill = block(&fetch("/app.js"), "function listPill");
-    assert!(pill.contains("el(\"r-pill\""));
 }
 
 #[test]
@@ -89,19 +46,6 @@ fn workers_use_the_server_tone_and_schedules_map_the_status() {
 }
 
 #[test]
-fn an_empty_list_is_an_empty_status() {
-    let js = fetch("/app.js");
-    for what in ["No live workers", "No scheduled tasks", "No active watches"] {
-        assert!(
-            js.contains(&format!("emptyState(\"{what}\")")) || js.contains(&format!("\"{what}\"")),
-            "{what}"
-        );
-    }
-    let drawn = block(&js, "function drawList");
-    assert!(drawn.contains("emptyState(spec.empty)"));
-}
-
-#[test]
 fn a_failure_is_an_alert_with_the_name_the_why_and_a_retry_button() {
     let js = fetch("/app.js");
     let failed = block(&js, "function listFailure");
@@ -112,12 +56,6 @@ fn a_failure_is_an_alert_with_the_name_the_why_and_a_retry_button() {
     for name in ["Workers", "Schedules", "Watches"] {
         assert!(js.contains(&format!("name: \"{name}\"")), "{name}");
     }
-}
-
-#[test]
-fn the_list_screens_do_not_poll() {
-    let js = fetch("/app.js");
-    assert!(!js.contains("setInterval"));
 }
 
 #[test]

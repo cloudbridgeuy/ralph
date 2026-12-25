@@ -354,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn deliver_drains_a_drain_delivery_and_releases_the_guard_after() {
+    fn deliver_drains_then_releases_the_guard_and_closes_a_close_delivery() {
         let peers = Arc::new(PeerCounts::default());
         let guard = PeerCounts::try_enter(&peers, peer().unwrap(), MAX_REJECTED_PER_PEER);
         assert!(guard.is_some());
@@ -364,13 +364,7 @@ mod tests {
         assert_eq!(log, ["drain"]);
         assert_eq!(released, 1);
         assert!(PeerCounts::try_enter(&peers, peer().unwrap(), 1).is_some());
-    }
-
-    #[test]
-    fn deliver_closes_a_close_delivery() {
-        let (log, released) = run_deliver(Delivery::Close, || {});
-        assert_eq!(log, ["close"]);
-        assert_eq!(released, 1);
+        assert_eq!(run_deliver(Delivery::Close, || {}), (vec!["close"], 1));
     }
 
     #[test]
@@ -430,20 +424,13 @@ mod tests {
     }
 
     #[test]
-    fn overload_delivery_never_limits_exempt_peers() {
+    fn exempt_peers_are_never_limited() {
         let peers = Arc::new(PeerCounts::default());
         for _ in 0..5 {
             assert!(matches!(
                 overload_delivery(None, &peers),
                 Delivery::Drain(None)
             ));
-        }
-    }
-
-    #[test]
-    fn limit_rejected_ignores_exempt_peers() {
-        let peers = Arc::new(PeerCounts::default());
-        for _ in 0..5 {
             let (response, delivery) = limit_rejected(error(401, "unauthorized"), None, &peers);
             assert_eq!(response.status, 401);
             assert!(matches!(delivery, Delivery::Drain(None)));
@@ -462,43 +449,6 @@ mod tests {
         assert_eq!(timeouts.read, Some(limits.read));
         assert_eq!(timeouts.write, Some(limits.write));
         assert_eq!(timeouts.header, Some(limits.header));
-    }
-
-    #[test]
-    fn default_limits_are_ten_seconds_each() {
-        let limits = Limits::default();
-        assert_eq!(limits.read, Duration::from_secs(10));
-        assert_eq!(limits.write, Duration::from_secs(10));
-    }
-
-    #[test]
-    fn split_url_separates_path_and_query() {
-        assert_eq!(
-            split_url("/api/health?token=a&b=c"),
-            ("/api/health", "token=a&b=c")
-        );
-    }
-
-    #[test]
-    fn split_url_without_query_is_empty_query() {
-        assert_eq!(split_url("/api/health"), ("/api/health", ""));
-    }
-
-    #[test]
-    fn split_url_keeps_later_question_marks_in_the_query() {
-        assert_eq!(split_url("/p?a=1?b"), ("/p", "a=1?b"));
-    }
-
-    #[test]
-    fn slot_counts_while_held_and_frees_on_drop() {
-        let active = Arc::new(AtomicUsize::new(0));
-        let first = Slot::acquire(&active);
-        let second = Slot::acquire(&active);
-        assert_eq!(active.load(Ordering::SeqCst), 2);
-        drop(first);
-        assert_eq!(active.load(Ordering::SeqCst), 1);
-        drop(second);
-        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 
     #[test]

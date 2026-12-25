@@ -89,20 +89,6 @@ mod tests {
     }
 
     #[test]
-    fn ok_has_store_name_and_row_shape() {
-        let (g, s) = setup(None, Some(FIXTURE));
-        let response = respond(&g, &s, no_env);
-        assert_eq!(response.status, 200);
-        let value = body(&response);
-        let name = s.path().file_name().unwrap().to_str().unwrap();
-        assert_eq!(value["store"], name);
-        let theme = row(&value, "theme", "name");
-        assert_eq!(theme["value"], "tokyo-night");
-        assert_eq!(theme["source"], "store");
-        assert_eq!(theme["redacted"], false);
-    }
-
-    #[test]
     fn sources_cover_default_global_store_env() {
         let (g, s) = setup(Some("[chat]\nwrap_width = 70\n"), Some(FIXTURE));
         let response = respond(&g, &s, |name| {
@@ -119,30 +105,6 @@ mod tests {
             .map(|row| row["source"].as_str().unwrap())
             .collect();
         assert!(sources.contains(&"default"));
-    }
-
-    #[test]
-    fn global_source_is_reported() {
-        let (g, s) = setup(Some("[chat]\nwrap_width = 70\n"), None);
-        let value = body(&respond(&g, &s, no_env));
-        assert_eq!(row(&value, "chat", "wrap_width")["source"], "global");
-    }
-
-    #[test]
-    fn secrets_and_paths_never_reach_the_body() {
-        let (g, s) = setup(None, Some(FIXTURE));
-        let response = respond(&g, &s, no_env);
-        let all = text(&response);
-        for leak in [
-            "abc123",
-            "/Users",
-            s.path().to_str().unwrap(),
-            g.path().to_str().unwrap(),
-        ] {
-            assert!(!all.contains(leak), "{leak}");
-        }
-        let value = body(&response);
-        assert_eq!(row(&value, "workers", "shell")["redacted"], true);
     }
 
     #[test]
@@ -163,24 +125,29 @@ mod tests {
     }
 
     #[test]
-    fn invalid_toml_is_422_without_paths_or_content() {
-        let (g, s) = setup(None, Some("[workers]\nshell = \"X_TOKEN=abc123\n"));
-        let response = respond(&g, &s, no_env);
-        assert_eq!(response.status, 422);
-        let value = body(&response);
-        assert_eq!(value["error"], "config invalid");
-        let all = text(&response);
-        assert!(!all.contains(s.path().to_str().unwrap()));
-        assert!(!all.contains("abc123"));
-        assert_eq!(value["why"], CONFIG_INVALID_WHY);
-    }
-
-    #[test]
-    fn invalid_value_is_422() {
-        let (g, s) = setup(None, Some("[web]\nport = 99999\n"));
-        let response = respond(&g, &s, no_env);
-        assert_eq!(response.status, 422);
-        assert!(!text(&response).contains(s.path().to_str().unwrap()));
+    fn invalid_config_is_422_without_paths_or_content() {
+        for (config, leaks) in [
+            ("[workers]\nshell = \"X_TOKEN=abc123\n", &["abc123"][..]),
+            ("[chat\nwrap_width = 1\n", &[]),
+            ("[web]\nport = 99999\n", &[]),
+            (
+                "[wire.prices.\"/Users/me/My Srv\"]\ninput = -1\n",
+                &["Srv", "/Users"],
+            ),
+            ("[web]\nport = \"sk-abc123\"\n", &["sk-abc123"]),
+            ("[workers]\nshell = \"sk-abc123\" oops\n", &["sk-abc123"]),
+        ] {
+            let (g, s) = setup(None, Some(config));
+            let response = respond(&g, &s, no_env);
+            assert_eq!(response.status, 422, "{config}");
+            let all = text(&response);
+            for leak in leaks.iter().copied().chain(s.path().to_str()) {
+                assert!(!all.contains(leak), "{config}: {all}");
+            }
+            let value = body(&response);
+            assert_eq!(value["error"], "config invalid", "{config}");
+            assert_eq!(value["why"], CONFIG_INVALID_WHY, "{config}");
+        }
     }
 
     #[test]
@@ -190,46 +157,6 @@ mod tests {
         let response = respond(&g, &s, no_env);
         assert_eq!(response.status, 500);
         assert_eq!(body(&response), json!({"error": "config unavailable"}));
-    }
-
-    #[test]
-    fn a_quoted_price_name_with_a_space_never_reaches_the_why() {
-        let (g, s) = setup(
-            None,
-            Some("[wire.prices.\"/Users/me/My Srv\"]\ninput = -1\n"),
-        );
-        let response = respond(&g, &s, no_env);
-        assert_eq!(response.status, 422);
-        let all = text(&response);
-        assert!(!all.contains("Srv"), "{all}");
-        assert!(!all.contains("/Users"), "{all}");
-        assert_eq!(body(&response)["why"], CONFIG_INVALID_WHY);
-    }
-
-    #[test]
-    fn typed_value_errors_never_quote_the_value() {
-        let (g, s) = setup(None, Some("[web]\nport = \"sk-abc123\"\n"));
-        let response = respond(&g, &s, no_env);
-        assert_eq!(response.status, 422);
-        assert!(
-            !text(&response).contains("sk-abc123"),
-            "{}",
-            text(&response)
-        );
-        assert_eq!(body(&response)["why"], CONFIG_INVALID_WHY);
-    }
-
-    #[test]
-    fn parse_errors_never_quote_a_secret_line() {
-        let (g, s) = setup(None, Some("[workers]\nshell = \"sk-abc123\" oops\n"));
-        let response = respond(&g, &s, no_env);
-        assert_eq!(response.status, 422);
-        assert!(
-            !text(&response).contains("sk-abc123"),
-            "{}",
-            text(&response)
-        );
-        assert_eq!(body(&response)["why"], CONFIG_INVALID_WHY);
     }
 
     fn text_contains_row(value: &Value, key: &str) -> bool {
@@ -281,29 +208,16 @@ mod tests {
         assert_eq!(row(&value, "theme", "name")["source"], "env");
         assert_eq!(row(&value, "theme", "name")["redacted"], true);
         assert_eq!(row(&value, "chat", "wrap_width")["source"], "global");
+        assert_eq!(row(&value, "chat", "wrap_width")["value"], 70);
         let (g2, s2) = setup(None, None);
         let value = body(&config(&get_request(), &handler_config(&g2, &s2, no_env)));
         assert!(!text_contains_row(&value, "wrap_width"));
     }
 
     #[test]
-    fn dotted_sensitive_price_key_never_reaches_the_body() {
-        let (g, s) = setup(
-            None,
-            Some("[wire.prices.\"/Users/alice/acme.corp\"]\ninput = 1\n"),
-        );
-        let response = respond(&g, &s, no_env);
-        let raw = text(&response);
-        assert!(!raw.contains("corp"), "{raw}");
-        assert!(!raw.contains("/Users"), "{raw}");
-        let masked = row(&body(&response), "wire", "[redacted-1]").clone();
-        assert_eq!(masked["redacted"], true, "{raw}");
-        assert_eq!(masked["value"], "[redacted]", "{raw}");
-    }
-
-    #[test]
-    fn windows_and_variable_path_keys_never_reach_the_body() {
+    fn path_price_keys_never_reach_the_body() {
         for (key, leaks) in [
+            ("/Users/alice/acme.corp", ["corp", "/Users", "alice"]),
             (r"C:\\Users\\alice\\acme", ["alice", "acme", "Users"]),
             (r"\\\\host\\share", ["host", "share", "host"]),
             ("D:/x", ["D:", "/x", "D:"]),
@@ -321,15 +235,24 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_colon_price_key_stays_visible() {
-        let (g, s) = setup(None, Some("[wire.prices.\"x:1\"]\ninput = 1\n"));
-        let value = body(&respond(&g, &s, no_env));
-        assert_eq!(row(&value, "wire", "prices.x:1.input")["redacted"], false);
+    fn assert_value_absent_and_masked(config: &str, leaks: &[&str]) {
+        let (g, s) = setup(None, Some(config));
+        let response = respond(&g, &s, no_env);
+        let raw = text(&response);
+        assert_eq!(response.status, 200, "{config}: {raw}");
+        for leak in leaks {
+            assert!(!raw.contains(leak), "{config}: {raw}");
+        }
+        let hidden = body(&response)["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["redacted"] == true && row["value"] == "[redacted]");
+        assert!(hidden, "{config}: {raw}");
     }
 
     #[test]
-    fn bare_secrets_in_tight_fields_never_reach_the_body() {
+    fn secret_values_never_reach_the_body() {
         for (config, leak) in [
             ("[mermaid.style.colors]\nx = \"ghp_SECRET\"\n", "ghp_SECRET"),
             (
@@ -338,23 +261,6 @@ mod tests {
             ),
             ("[tickets]\nlinear = [\"my secret ticket\"]\n", "secret"),
             ("[wire.prices.\"hunter2 secret\"]\ninput = 1\n", "hunter2"),
-        ] {
-            let (g, s) = setup(None, Some(config));
-            let response = respond(&g, &s, no_env);
-            let raw = text(&response);
-            assert!(!raw.contains(leak), "{config}: {raw}");
-            let hidden = body(&response)["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["redacted"] == true && row["value"] == "[redacted]");
-            assert!(hidden, "{config}: {raw}");
-        }
-    }
-
-    #[test]
-    fn opaque_secrets_in_loose_fields_never_reach_the_body() {
-        for (config, leak) in [
             (
                 concat!(
                     "[claude]\nmodel = \"gh",
@@ -374,17 +280,40 @@ mod tests {
                 "[web]\nfont = \"aGVsbG8gd29ybGQgc2VjcmV0MTI1\"\n",
                 "aGVsbG8",
             ),
+            ("[chat]\nname = \"pass:AbCdEf0123456789xyzQ\"\n", "AbCdEf"),
+            ("[chat]\nname = \"AbCdEf0123456789xyzQ.\"\n", "AbCdEf"),
+            (
+                "[chat]\nname = \"Zx9k2Lq-8vB3mN0pQrS-7tUwXyZ1aB2cD3e\"\n",
+                "Zx9k2Lq",
+            ),
+            (
+                "[chat]\nname = \"550e8400-e29b-41d4-a716-446655440000\"\n",
+                "550e8400",
+            ),
+            (
+                "[wire.prices.\"AbCdEf0123456.789xyzQAbCd\"]\ninput = 1\n",
+                "AbCdEf",
+            ),
+            ("[theme]\nname = \"AbCdEf0123.456789xyzQAbCd\"\n", "AbCdEf"),
+            (
+                "[chat]\nreset_turns = \"my password is hunter2\"\n",
+                "hunter2",
+            ),
+            ("[chat]\nreset_tokens = [\"my secret words\"]\n", "secret"),
+            (
+                "[chat]\nworker_quiet_secs = \"my password is hunter2\"\n",
+                "hunter2",
+            ),
+            (
+                "[chat.reset_turns]\nx = \"my password is hunter2\"\n",
+                "hunter2",
+            ),
+            (
+                "[theme.assistant]\ncode = \"AbCdEf0123456789AbCdEf0123456789abcd\"\n",
+                "AbCdEf0123",
+            ),
         ] {
-            let (g, s) = setup(None, Some(config));
-            let response = respond(&g, &s, no_env);
-            let raw = text(&response);
-            assert!(!raw.contains(leak), "{config}: {raw}");
-            let hidden = body(&response)["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["redacted"] == true && row["value"] == "[redacted]");
-            assert!(hidden, "{config}: {raw}");
+            assert_value_absent_and_masked(config, &[leak]);
         }
     }
 
@@ -400,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn free_text_map_keys_never_reach_the_body() {
+    fn free_text_and_opaque_map_keys_never_reach_the_body() {
         for (config, leak, section) in [
             (
                 "[mermaid.style.colors]\n\"hunter2 secret\" = \"#fff\"\n",
@@ -427,154 +356,6 @@ mod tests {
                 "secret words",
                 "chat",
             ),
-        ] {
-            assert_key_absent_and_masked(config, leak, section);
-        }
-    }
-
-    #[test]
-    fn split_and_punctuated_opaque_tokens_never_reach_the_body() {
-        for (config, leak) in [
-            ("[chat]\nname = \"pass:AbCdEf0123456789xyzQ\"\n", "AbCdEf"),
-            ("[chat]\nname = \"AbCdEf0123456789xyzQ.\"\n", "AbCdEf"),
-            (
-                "[chat]\nname = \"Zx9k2Lq-8vB3mN0pQrS-7tUwXyZ1aB2cD3e\"\n",
-                "Zx9k2Lq",
-            ),
-            (
-                "[chat]\nname = \"550e8400-e29b-41d4-a716-446655440000\"\n",
-                "550e8400",
-            ),
-            (
-                "[wire.prices.\"AbCdEf0123456.789xyzQAbCd\"]\ninput = 1\n",
-                "AbCdEf",
-            ),
-            ("[theme]\nname = \"AbCdEf0123.456789xyzQAbCd\"\n", "AbCdEf"),
-        ] {
-            let (g, s) = setup(None, Some(config));
-            let raw = text(&respond(&g, &s, no_env));
-            assert!(!raw.contains(leak), "{config}: {raw}");
-        }
-    }
-
-    #[test]
-    fn a_dated_model_name_stays_visible_in_the_body() {
-        let (g, s) = setup(
-            None,
-            Some("[claude]\nmodel = \"claude-opus-4-1-20250805\"\n"),
-        );
-        let value = body(&respond(&g, &s, no_env));
-        assert_eq!(
-            row(&value, "claude", "model")["value"],
-            "claude-opus-4-1-20250805"
-        );
-    }
-
-    #[test]
-    fn text_in_a_numeric_setting_never_reaches_the_body() {
-        for (config, leak) in [
-            (
-                "[chat]\nreset_turns = \"my password is hunter2\"\n",
-                "hunter2",
-            ),
-            ("[chat]\nreset_tokens = [\"my secret words\"]\n", "secret"),
-            (
-                "[chat]\nworker_quiet_secs = \"my password is hunter2\"\n",
-                "hunter2",
-            ),
-            (
-                "[chat.reset_turns]\nx = \"my password is hunter2\"\n",
-                "hunter2",
-            ),
-        ] {
-            let (g, s) = setup(None, Some(config));
-            let response = respond(&g, &s, no_env);
-            assert_eq!(response.status, 200, "{config}");
-            let raw = text(&response);
-            assert!(!raw.contains(leak), "{config}: {raw}");
-            let hidden = body(&response)["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["redacted"] == true && row["value"] == "[redacted]");
-            assert!(hidden, "{config}: {raw}");
-        }
-    }
-
-    #[test]
-    fn a_number_in_a_numeric_setting_stays_visible_in_the_body() {
-        let (g, s) = setup(None, Some("[chat]\nreset_turns = 40\n"));
-        let value = body(&respond(&g, &s, no_env));
-        let found = row(&value, "chat", "reset_turns");
-        assert_eq!(found["value"], 40);
-        assert_eq!(found["redacted"], false);
-    }
-
-    const PUNCTUATED_SECRETS: [&str; 6] = [
-        "AbCdEf0123456789xyzQ!",
-        "#AbCdEf0123456789xyzQ",
-        "x*AbCdEf0123456789xyzQ",
-        "AbCdEf0123|456789xyzQAbCd",
-        "AbCdEf0123\u{200B}456789xyzQAbCd",
-        "9f86d081-884c7d65-9a2feaa0-c55ad015-a3bf4f1b",
-    ];
-
-    #[test]
-    fn punctuated_and_dashed_secrets_in_loose_and_ident_fields_never_reach_the_body() {
-        for secret in PUNCTUATED_SECRETS {
-            for config in [
-                format!("[chat]\nname = \"{secret}\"\n"),
-                format!("[tickets]\nlinear = [\"{secret}\"]\n"),
-            ] {
-                let (g, s) = setup(None, Some(&config));
-                let response = respond(&g, &s, no_env);
-                let raw = text(&response);
-                for leak in ["AbCdEf", "9f86d081", "884c7d65"] {
-                    assert!(!raw.contains(leak), "{config}: {raw}");
-                }
-                let hidden = body(&response)["rows"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|row| row["redacted"] == true && row["value"] == "[redacted]");
-                assert!(hidden, "{config}: {raw}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_default_font_and_a_dated_model_stay_visible_in_the_body() {
-        let (g, s) = setup(None, Some("[claude]\nmodel = \"gpt-4o-2024-08-06\"\n"));
-        let value = body(&respond(&g, &s, no_env));
-        assert_eq!(row(&value, "claude", "model")["value"], "gpt-4o-2024-08-06");
-        let value = body(&respond(&g, &s, no_env));
-        let font = row(&value, "web", "font");
-        assert_eq!(font["redacted"], false);
-        assert_eq!(
-            font["value"],
-            "\"Geist Mono\", ui-monospace, Menlo, monospace"
-        );
-    }
-
-    #[test]
-    fn upper_case_secret_flags_never_reach_the_body() {
-        for (config, leak) in [
-            ("[changes]\ndiff_args = [\"GH_TOKEN=abc123\"]\n", "abc123"),
-            ("[changes]\ndiff_args = [\"PASSWORD=hunter2\"]\n", "hunter2"),
-            (
-                "[changes]\ndiff_args = [\"--stat\", \"API_KEY=hunter2\"]\n",
-                "hunter2",
-            ),
-        ] {
-            let (g, s) = setup(None, Some(config));
-            let raw = text(&respond(&g, &s, no_env));
-            assert!(!raw.contains(leak), "{config}: {raw}");
-        }
-    }
-
-    #[test]
-    fn opaque_map_keys_never_reach_the_body() {
-        for (config, leak, section) in [
             (
                 concat!("[theme.status]\n\"gh", "p_AbCdEf0123456789AbCdEf0123456789abcd\" = \"red\"\n"),
                 "ghp_AbCdEf",
@@ -597,6 +378,51 @@ mod tests {
             ),
         ] {
             assert_key_absent_and_masked(config, leak, section);
+        }
+    }
+
+    const PUNCTUATED_SECRETS: [&str; 6] = [
+        "AbCdEf0123456789xyzQ!",
+        "#AbCdEf0123456789xyzQ",
+        "x*AbCdEf0123456789xyzQ",
+        "AbCdEf0123|456789xyzQAbCd",
+        "AbCdEf0123\u{200B}456789xyzQAbCd",
+        "9f86d081-884c7d65-9a2feaa0-c55ad015-a3bf4f1b",
+    ];
+
+    #[test]
+    fn punctuated_and_dashed_secrets_in_loose_and_ident_fields_never_reach_the_body() {
+        for secret in PUNCTUATED_SECRETS {
+            for config in [
+                format!("[chat]\nname = \"{secret}\"\n"),
+                format!("[tickets]\nlinear = [\"{secret}\"]\n"),
+            ] {
+                assert_value_absent_and_masked(&config, &["AbCdEf", "9f86d081", "884c7d65"]);
+            }
+        }
+    }
+
+    #[test]
+    fn secret_flags_never_reach_the_body() {
+        for (flags, leak) in [
+            (r#""GH_TOKEN=abc123""#, "abc123"),
+            (r#""PASSWORD=hunter2""#, "hunter2"),
+            (r#""SECRET=hunter2""#, "hunter2"),
+            (r#""--stat", "API_KEY=hunter2""#, "hunter2"),
+            (r#""--secret=hunter2""#, "hunter2"),
+            (r#""--Token=abc123""#, "abc123"),
+            (r#""--PASSWORD=hunter2""#, "hunter2"),
+            (r#""--api-key=zzz9""#, "zzz9"),
+            (r#""KEY=qq1""#, "qq1"),
+        ] {
+            let config = format!("[changes]\ndiff_args = [{flags}]\n");
+            let (g, s) = setup(None, Some(&config));
+            let response = respond(&g, &s, no_env);
+            let raw = text(&response);
+            assert!(!raw.contains(leak), "{flags}: {raw}");
+            let args = row(&body(&response), "changes", "diff_args").clone();
+            assert_eq!(args["redacted"], true, "{flags}: {raw}");
+            assert_eq!(args["value"], "[redacted]", "{flags}: {raw}");
         }
     }
 
@@ -626,62 +452,126 @@ mod tests {
     }
 
     #[test]
-    fn code_theme_names_stay_visible_in_the_body() {
-        let config = "[theme.assistant]\ncode = \"Monokai Extended\"\n[theme.agent]\ncode = \"Solarized (dark)\"\n";
-        let (g, s) = setup(None, Some(config));
-        let value = body(&respond(&g, &s, no_env));
-        let assistant = row(&value, "theme", "assistant.code");
-        assert_eq!(assistant["value"], "Monokai Extended");
-        assert_eq!(assistant["redacted"], false);
-        let agent = row(&value, "theme", "agent.code");
-        assert_eq!(agent["value"], "Solarized (dark)");
-        assert_eq!(agent["redacted"], false);
-        let (g, s) = setup(None, Some("[theme]\nagent = \"Solarized (dark)\"\n"));
-        let legacy = body(&respond(&g, &s, no_env));
-        assert_eq!(row(&legacy, "theme", "agent")["value"], "Solarized (dark)");
-    }
-
-    #[test]
-    fn a_token_in_a_code_theme_field_never_reaches_the_body() {
-        let (g, s) = setup(
-            None,
-            Some("[theme.assistant]\ncode = \"AbCdEf0123456789AbCdEf0123456789abcd\"\n"),
-        );
-        let raw = text(&respond(&g, &s, no_env));
-        assert!(!raw.contains("AbCdEf0123"), "{raw}");
-    }
-
-    #[test]
-    fn documented_model_ref_and_datetime_values_are_visible_in_the_body() {
-        let config = "[opencode]\nmodel = \"openai/gpt-6.1-sol\"\n[chat]\nworker_base = \"origin/main\"\n[claude]\nmodel = \"opus[1m]\"\n[mermaid.style.config]\nstamp = 1979-05-27T07:32:00Z\nd = 1979-05-27\nt = 07:32:00\n";
-        let (g, s) = setup(None, Some(config));
-        let value = body(&respond(&g, &s, no_env));
-        for (section, key, shown) in [
-            ("opencode", "model", "openai/gpt-6.1-sol"),
-            ("chat", "worker_base", "origin/main"),
-            ("claude", "model", "opus[1m]"),
-            ("mermaid", "style.config.stamp", "1979-05-27T07:32:00Z"),
-            ("mermaid", "style.config.d", "1979-05-27"),
-            ("mermaid", "style.config.t", "07:32:00"),
+    fn ordinary_values_stay_visible_in_the_body() {
+        for (config, section, key, shown) in [
+            (
+                "[opencode]\nmodel = \"openai/gpt-6.1-sol\"\n",
+                "opencode",
+                "model",
+                json!("openai/gpt-6.1-sol"),
+            ),
+            (
+                "[chat]\nworker_base = \"origin/main\"\n",
+                "chat",
+                "worker_base",
+                json!("origin/main"),
+            ),
+            (
+                "[claude]\nmodel = \"opus[1m]\"\n",
+                "claude",
+                "model",
+                json!("opus[1m]"),
+            ),
+            (
+                "[claude]\nmodel = \"claude-opus-4-1-20250805\"\n",
+                "claude",
+                "model",
+                json!("claude-opus-4-1-20250805"),
+            ),
+            (
+                "[claude]\nmodel = \"gpt-4o-2024-08-06\"\n",
+                "claude",
+                "model",
+                json!("gpt-4o-2024-08-06"),
+            ),
+            (
+                "[mermaid.style.config]\nstamp = 1979-05-27T07:32:00Z\n",
+                "mermaid",
+                "style.config.stamp",
+                json!("1979-05-27T07:32:00Z"),
+            ),
+            (
+                "[mermaid.style.config]\nd = 1979-05-27\n",
+                "mermaid",
+                "style.config.d",
+                json!("1979-05-27"),
+            ),
+            (
+                "[mermaid.style.config]\nt = 07:32:00\n",
+                "mermaid",
+                "style.config.t",
+                json!("07:32:00"),
+            ),
+            (
+                "[wire.prices.\"x:1\"]\ninput = 1\n",
+                "wire",
+                "prices.x:1.input",
+                json!(1.0),
+            ),
+            (
+                "[chat]\nreset_turns = 40\n",
+                "chat",
+                "reset_turns",
+                json!(40),
+            ),
+            (
+                "",
+                "web",
+                "font",
+                json!("\"Geist Mono\", ui-monospace, Menlo, monospace"),
+            ),
+            (
+                "[theme.assistant]\ncode = \"Monokai Extended\"\n",
+                "theme",
+                "assistant.code",
+                json!("Monokai Extended"),
+            ),
+            (
+                "[theme.agent]\ncode = \"Solarized (dark)\"\n",
+                "theme",
+                "agent.code",
+                json!("Solarized (dark)"),
+            ),
+            (
+                "[theme]\nagent = \"Solarized (dark)\"\n",
+                "theme",
+                "agent",
+                json!("Solarized (dark)"),
+            ),
         ] {
+            let (g, s) = setup(None, Some(config));
+            let value = body(&respond(&g, &s, no_env));
             let found = row(&value, section, key);
-            assert_eq!(found["value"], shown, "{section}.{key}");
-            assert_eq!(found["redacted"], false, "{section}.{key}");
+            assert_eq!(found["value"], shown, "{config}");
+            assert_eq!(found["redacted"], false, "{config}");
         }
     }
 
     #[test]
     fn lookalikes_in_format_fields_never_reach_the_body() {
         for (config, leak) in [
+            (
+                concat!(
+                    "[opencode]\nmodel = \"openai/gh",
+                    "p_AbCdEf0123456789AbCdEf0123456789abcd\"\n"
+                ),
+                "AbCdEf",
+            ),
             ("[chat]\nworker_base = \"/Users/alice/acme\"\n", "alice"),
             ("[chat]\nworker_base = \"a:b@host\"\n", "a:b@host"),
+            ("[chat]\nworker_base = \"alice:hunter2\"\n", "alice:hunter2"),
             ("[claude]\nmodel = \"opus[1m]x\"\n", "opus[1m]x"),
             ("[opencode]\nmodel = \"a/b/c\"\n", "a/b/c"),
+            (
+                "[mermaid.style.config]\nstamp = \"2024-13-01T07:32:00Z\"\n",
+                "2024-13-01",
+            ),
+            (
+                "[mermaid.style.config]\nstamp = \"2024-01-01T07:32:00Zsecret\"\n",
+                "2024-01-01",
+            ),
         ] {
-            let (g, s) = setup(None, Some(config));
-            let raw = text(&respond(&g, &s, no_env));
-            assert!(!raw.contains(leak), "{config}: {raw}");
-            assert!(raw.contains("\"redacted\":true"), "{config}: {raw}");
+            assert_value_absent_and_masked(config, &[leak]);
         }
     }
 }

@@ -25,7 +25,6 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum Host<'a> {
     Own,
     Named(&'a str),
-    Absent,
 }
 
 pub struct Reply {
@@ -41,7 +40,7 @@ pub struct TestServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     _store: tempfile::TempDir,
-    _global: tempfile::TempDir,
+    global: tempfile::TempDir,
 }
 
 impl TestServer {
@@ -86,7 +85,7 @@ impl TestServer {
             stop,
             thread: Some(thread),
             _store: store,
-            _global: global,
+            global,
         }
     }
 
@@ -113,6 +112,10 @@ impl TestServer {
         self._store.path()
     }
 
+    pub fn global_path(&self) -> &Path {
+        self.global.path()
+    }
+
     pub fn token(&self) -> &str {
         &self.token
     }
@@ -132,17 +135,16 @@ impl TestServer {
         host: Host,
         headers: &[(&str, &str)],
     ) -> Reply {
-        let (version, host_line) = match host {
-            Host::Own => ("1.1", format!("Host: {}\r\n", self.own_host())),
-            Host::Named(name) => ("1.1", format!("Host: {name}\r\n")),
-            Host::Absent => ("1.0", String::new()),
+        let host = match host {
+            Host::Own => self.own_host(),
+            Host::Named(name) => name.to_string(),
         };
         let extra: String = headers
             .iter()
             .map(|(name, value)| format!("{name}: {value}\r\n"))
             .collect();
         let text = format!(
-            "{method} {target} HTTP/{version}\r\n{host_line}{extra}Connection: close\r\n\r\n"
+            "{method} {target} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n"
         );
         self.send_raw(text.as_bytes())
     }

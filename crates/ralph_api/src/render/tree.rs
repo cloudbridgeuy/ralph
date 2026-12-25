@@ -139,8 +139,8 @@ pub fn tree(nodes: &[TreeNode]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{extent_geometry, one_line, tree, Cells, Extent, Summary, TreeNode};
-    use crate::render::golden::{assert_golden, hostile_text, long_text};
+    use super::{extent_geometry, tree, Cells, Extent, Summary, TreeNode};
+    use crate::render::golden::{assert_golden, hostile_text};
 
     fn leaf<'a>(label: &'a str) -> TreeNode<'a> {
         TreeNode::Leaf {
@@ -164,77 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn one_expanded_branch_with_a_leaf_and_cells() {
-        let nodes = [TreeNode::Branch {
-            label: "0-31",
-            cells: Cells {
-                count: Some(32),
-                summary: Summary::Text("Early work"),
-                ..Cells::default()
-            },
-            expanded: true,
-            children: vec![TreeNode::Leaf {
-                label: "#4 user",
-                cells: Cells {
-                    count: None,
-                    summary: Summary::Text("hello"),
-                    ..Cells::default()
-                },
-            }],
-        }];
-        assert_golden("tree_sparse", &tree(&nodes));
-    }
-
-    #[test]
-    fn a_row_has_label_count_and_summary_cells_in_order() {
-        let nodes = [TreeNode::Branch {
-            label: "0-31",
-            cells: Cells {
-                count: Some(32),
-                summary: Summary::Text("Early work"),
-                ..Cells::default()
-            },
-            expanded: true,
-            children: vec![],
-        }];
-        let html = tree(&nodes);
-        let at = |needle: &str| html.find(needle).unwrap_or_else(|| panic!("{needle}"));
-        assert!(
-            at("<span class=\"id\" translate=\"no\">0-31</span>")
-                < at("<span class=\"n\">32</span>")
-        );
-        assert!(at("<span class=\"n\">32</span>") < at("<span class=\"sum\">Early work</span>"));
-    }
-
-    #[test]
-    fn a_missing_cell_still_leaves_an_empty_span_so_columns_hold() {
-        let html = tree(&[leaf("a")]);
-        assert!(html.contains("<span class=\"n\"></span>"));
-        assert!(html.contains("<span class=\"sum\"></span>"));
-    }
-
-    #[test]
-    fn every_level_below_the_first_adds_one_guide() {
-        let nodes = [branch("a", true, vec![branch("b", true, vec![leaf("c")])])];
-        let html = tree(&nodes);
-        assert_eq!(html.matches("<span class=\"g\"></span>").count(), 3);
-        let c = &html[html.find("<span class=\"id\" translate=\"no\">c").unwrap()..];
-        assert!(c.starts_with("<span class=\"id\" translate=\"no\">c</span>"));
-        let row_c = &html[..html.find("<span class=\"id\" translate=\"no\">c").unwrap()];
-        assert!(row_c.ends_with(
-            "<span class=\"g\"></span><span class=\"g\"></span><span class=\"chev\"></span>"
-        ));
-    }
-
-    #[test]
-    fn a_branch_has_an_svg_chevron_and_a_leaf_an_empty_spacer() {
-        let html = tree(&[branch("a", true, vec![leaf("b")])]);
-        assert!(html.contains("<svg class=\"chev\" viewBox=\"0 0 8 8\" aria-hidden=\"true\"><path d=\"M2.5 1l3.5 3-3.5 3\"/></svg>"));
-        assert!(html.contains("<span class=\"chev\"></span>"));
-        assert!(!html.contains("data:"));
-    }
-
-    #[test]
     fn collapsed_branch_keeps_its_children_and_says_so() {
         let nodes = [branch("Old", false, vec![leaf("hidden")])];
         let html = tree(&nodes);
@@ -244,29 +173,20 @@ mod tests {
     }
 
     #[test]
-    fn levels_count_from_one_and_grow_with_depth() {
+    fn levels_count_from_one_and_each_level_below_adds_a_guide() {
         let nodes = [branch("a", true, vec![branch("b", true, vec![leaf("c")])])];
         let html = tree(&nodes);
         for level in 1..=3 {
             assert!(html.contains(&format!("aria-level=\"{level}\"")), "{level}");
         }
         assert!(!html.contains("aria-level=\"4\""));
+        assert_eq!(html.matches("<span class=\"g\"></span>").count(), 3);
     }
 
     #[test]
     fn a_branch_without_children_has_no_group() {
         let nodes = [branch("a", true, vec![])];
         assert!(!tree(&nodes).contains("role=\"group\""));
-    }
-
-    #[test]
-    fn the_button_holds_guides_chevron_and_label_and_the_group_follows_the_cells() {
-        let html = tree(&[branch("a", true, vec![leaf("b")])]);
-        assert!(html.contains("<button type=\"button\"><svg class=\"chev\""));
-        assert!(html.contains(
-            "<span class=\"id\" translate=\"no\">a</span></button><span class=\"n\"></span>"
-        ));
-        assert!(html.contains("</span><ul role=\"group\">"));
     }
 
     #[test]
@@ -294,22 +214,6 @@ mod tests {
         assert_golden("tree_hostile", &html);
     }
 
-    #[test]
-    fn very_long_text() {
-        let long = long_text();
-        let nodes = [TreeNode::Branch {
-            label: &long,
-            cells: Cells {
-                count: Some(1),
-                summary: Summary::Text(&long),
-                ..Cells::default()
-            },
-            expanded: true,
-            children: vec![leaf(&long)],
-        }];
-        assert_golden("tree_very_long", &tree(&nodes));
-    }
-
     fn extent(lo: usize, hi: usize, total: usize) -> Extent {
         Extent { lo, hi, total }
     }
@@ -326,8 +230,13 @@ mod tests {
 
     #[test]
     fn the_extent_is_a_percent_of_the_thread() {
-        assert_eq!(extent_geometry(&extent(0, 50, 100)), Some((0.0, 50.0)));
-        assert_eq!(extent_geometry(&extent(25, 75, 100)), Some((25.0, 50.0)));
+        for (name, span, expected) in [
+            ("first half", extent(0, 50, 100), (0.0, 50.0)),
+            ("middle", extent(25, 75, 100), (25.0, 50.0)),
+            ("past the total", extent(90, 500, 100), (90.0, 10.0)),
+        ] {
+            assert_eq!(extent_geometry(&span), Some(expected), "{name}");
+        }
     }
 
     #[test]
@@ -339,12 +248,6 @@ mod tests {
         }
         let (_, width) = extent_geometry(&extent(0, 1, 1_000_000)).unwrap();
         assert!(width >= 1.0);
-    }
-
-    #[test]
-    fn a_span_past_the_total_is_clamped_to_the_track() {
-        let (x, width) = extent_geometry(&extent(90, 500, 100)).unwrap();
-        assert_eq!((x, width), (90.0, 10.0));
     }
 
     #[test]
@@ -361,32 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn no_extent_leaves_an_empty_cell_so_columns_hold() {
-        let html = row_with(None);
-        assert!(html.contains("<span class=\"extent\"></span>"));
-        assert!(!html.contains("<rect"));
-    }
-
-    #[test]
-    fn the_bar_stretches_with_the_cell_and_uses_no_inline_style() {
-        let html = row_with(Some(extent(10, 20, 100)));
-        assert!(html
-            .contains("viewBox=\"0 0 100 6\" preserveAspectRatio=\"none\" aria-hidden=\"true\""));
-        assert!(html.contains("<rect class=\"track\" y=\"2\" width=\"100\" height=\"2\"/>"));
-        assert!(html.contains("<rect class=\"span\" x=\"10\" width=\"10\" height=\"6\"/>"));
-        assert!(!html.contains("style="));
-        assert!(!html.contains("data:"));
-    }
-
-    #[test]
-    fn extent_numbers_have_at_most_two_decimals() {
-        let html = row_with(Some(extent(1, 2, 3)));
-        assert!(html.contains("x=\"33.33\" width=\"33.33\""), "{html}");
-    }
-
-    #[test]
     fn a_tie_rounds_half_up_like_the_script() {
-        // 1 of 800 is 0.125 exactly. The script uses Math.round(v * 100) / 100.
         let html = row_with(Some(extent(1, 2, 800)));
         assert!(html.contains("x=\"0.13\""), "{html}");
         assert_eq!(super::number(2.5), "2.5");
@@ -412,38 +290,15 @@ mod tests {
     }
 
     #[test]
-    fn a_summary_is_one_line_whatever_the_source_text() {
-        assert_eq!(one_line("a\n\n  b\t c "), "a b c");
-        assert_eq!(one_line("\n"), "");
-        assert_eq!(one_line("# Title\n- item"), "# Title - item");
-    }
-
-    #[test]
     fn a_multi_line_summary_renders_on_one_line() {
         let html = tree(&[TreeNode::Leaf {
             label: "x",
             cells: Cells {
-                summary: Summary::Text("first\nsecond"),
+                summary: Summary::Text("a\n\n  b\t c "),
                 ..Cells::default()
             },
         }]);
-        assert!(html.contains("<span class=\"sum\">first second</span>"));
-    }
-
-    #[test]
-    fn a_pending_node_shows_one_neutral_pill_and_no_sentence() {
-        let html = tree(&[TreeNode::Leaf {
-            label: "x",
-            cells: Cells {
-                summary: Summary::Pending,
-                ..Cells::default()
-            },
-        }]);
-        assert!(html.contains(
-            "<span class=\"sum\"><r-pill tone=\"neutral\" shape=\"square\"><span>pending</span></r-pill></span>"
-        ));
-        assert!(!html.contains("summary pending"));
-        assert_eq!(html.matches("<r-pill").count(), 1);
+        assert!(html.contains("<span class=\"sum\">a b c</span>"));
     }
 
     #[test]

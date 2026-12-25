@@ -61,7 +61,12 @@ fn shell_wrong_port_cookie() {
 
 #[test]
 fn css_with_cookie() {
-    golden_case("css_with_cookie", "GET", "/assets/app.css", &cookie());
+    let server = TestServer::start();
+    let cookie = format!("{}={}", server.cookie_name(), server.token());
+    let mut reply = server.exchange("GET", "/assets/app.css", Host::Own, &[("Cookie", &cookie)]);
+    assert!(reply.body.starts_with("@font-face {"));
+    reply.body.clear();
+    assert_golden("css_with_cookie_head", &reply);
 }
 
 #[test]
@@ -95,21 +100,8 @@ fn font_with_cookie() {
 }
 
 #[test]
-fn css_post() {
-    golden_case("asset_post_css", "POST", "/assets/app.css", &cookie());
-}
-
-#[test]
-fn script_post() {
-    golden_case("asset_post_js", "POST", "/app.js", &cookie());
-}
-
-#[test]
-fn font_post() {
-    golden_case(
-        "asset_post_font",
-        "POST",
-        "/assets/geist-mono.woff2",
-        &cookie(),
-    );
+fn asset_post() {
+    for path in ["/assets/app.css", "/app.js", "/assets/geist-mono.woff2"] {
+        golden_case("asset_post", "POST", path, &cookie());
+    }
 }
