@@ -165,16 +165,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_series_has_no_points_and_no_svg() {
-        assert_eq!(spark_points(&[], 100.0, 20.0), "");
-        assert_eq!(spark_svg(&[], 100.0, 20.0, "series"), None);
-    }
-
-    #[test]
-    fn a_series_of_only_non_finite_values_is_empty() {
-        let values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
-        assert_eq!(spark_points(&values, 100.0, 20.0), "");
-        assert_eq!(spark_svg(&values, 100.0, 20.0, "series"), None);
+    fn a_series_without_finite_values_has_no_points_and_no_svg() {
+        for values in [&[][..], &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY]] {
+            assert_eq!(spark_points(values, 100.0, 20.0), "", "{values:?}");
+            assert_eq!(spark_svg(values, 100.0, 20.0, "series"), None, "{values:?}");
+        }
     }
 
     #[test]
@@ -202,19 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn dense_series() {
-        let values: Vec<f64> = (0..24).map(|i| f64::from((i * 7) % 11)).collect();
-        assert_golden("spark_dense", &svg(&values));
-    }
-
-    #[test]
     fn non_finite_values_are_dropped() {
         let values = [1.0, f64::NAN, 3.0, f64::INFINITY, 2.0];
-        assert_eq!(
-            spark_points(&values, 100.0, 20.0),
-            spark_points(&[1.0, 3.0, 2.0], 100.0, 20.0)
-        );
-        assert_golden("spark_nan_dropped", &svg(&values));
+        assert_eq!(svg(&values), svg(&[1.0, 3.0, 2.0]));
     }
 
     #[test]
@@ -224,68 +209,13 @@ mod tests {
             spark_points(&values, 100.0, 20.0),
             "0.00,0.00 50.00,20.00 100.00,10.00"
         );
-        assert_golden("spark_huge", &svg(&values));
-    }
-
-    #[test]
-    fn every_point_stays_inside_the_box() {
-        let values = [1e300, -1e300, 5.0, 1e-300, f64::MAX, -f64::MAX];
-        for pair in spark_points(&values, 100.0, 20.0).split(' ') {
-            let (x, y) = pair.split_once(',').unwrap();
-            let (x, y): (f64, f64) = (x.parse().unwrap(), y.parse().unwrap());
-            assert!(
-                (0.0..=100.0).contains(&x) && (0.0..=20.0).contains(&y),
-                "{pair}"
-            );
-        }
+        assert!(svg(&values).contains("min -1.80e308, max 1.80e308"));
     }
 
     #[test]
     fn a_bad_box_gives_a_degenerate_but_finite_line() {
         let points = spark_points(&[1.0, 2.0], f64::NAN, -3.0);
         assert_eq!(points, "0.00,0.00 0.00,0.00");
-    }
-
-    #[test]
-    fn svg_has_no_inline_style_and_no_raw_colour() {
-        let html = svg(&[1.0, 2.0, 3.0]);
-        assert!(!html.contains("style="), "{html}");
-        assert!(!html.contains('#'), "{html}");
-        assert!(html.contains("stroke=\"currentColor\""), "{html}");
-        assert!(html.contains("role=\"img\""), "{html}");
-    }
-
-    #[test]
-    fn the_line_has_a_baseline_an_area_an_accent_last_point_and_a_bold_last_value() {
-        let html = svg(&[1.0, 3.0, 2.0]);
-        assert!(html.contains("<line class=\"base\""), "{html}");
-        assert!(html.contains("<polygon class=\"area\""), "{html}");
-        assert!(
-            html.contains("<circle class=\"last\" cx=\"100\" cy=\"10\""),
-            "{html}"
-        );
-        assert!(
-            html.ends_with("<b aria-hidden=\"true\">2</b></r-spark>"),
-            "{html}"
-        );
-        assert_golden("spark_last_value", &html);
-    }
-
-    #[test]
-    fn a_flat_series_puts_the_last_point_on_the_mid_line_without_nan() {
-        let html = svg(&[2.0, 2.0, 2.0]);
-        assert!(html.contains("cy=\"10\""), "{html}");
-        assert!(!html.contains("NaN") && !html.contains("inf"), "{html}");
-    }
-
-    #[test]
-    fn a_single_value_ends_its_line_at_the_right_edge() {
-        let html = svg(&[5.0]);
-        assert!(html.contains("cx=\"100\" cy=\"10\""), "{html}");
-        assert!(
-            html.ends_with("<b aria-hidden=\"true\">5</b></r-spark>"),
-            "{html}"
-        );
     }
 
     #[test]

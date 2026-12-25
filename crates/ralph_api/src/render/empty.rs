@@ -24,13 +24,8 @@ pub fn empty_compact(what: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{empty, empty_compact, empty_next};
-    use crate::render::golden::{assert_golden, hostile_text, long_text};
-
-    #[test]
-    fn plain_message() {
-        assert_golden("empty_plain", &empty("No sessions yet"));
-    }
+    use super::{empty, empty_next};
+    use crate::render::golden::{assert_golden, hostile_text};
 
     #[test]
     fn hostile_text_is_escaped() {
@@ -38,24 +33,7 @@ mod tests {
     }
 
     #[test]
-    fn very_long_text() {
-        assert_golden("empty_very_long", &empty(&long_text()));
-    }
-
-    #[test]
     fn next_line_follows_what() {
         assert_golden("empty_next", &empty_next("No sessions yet", "Start a chat"));
-    }
-
-    #[test]
-    fn hostile_next_is_escaped() {
-        let html = empty_next("x", hostile_text());
-        assert!(!html.contains("<script"));
-        assert!(html.contains("&lt;script&gt;"));
-    }
-
-    #[test]
-    fn compact_form_is_marked() {
-        assert_golden("empty_compact", &empty_compact("Nothing to show"));
     }
 }

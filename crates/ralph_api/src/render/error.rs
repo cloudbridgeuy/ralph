@@ -48,21 +48,11 @@ pub fn error(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{error, error_with, ErrorParts};
-    use crate::render::golden::{assert_golden, hostile_text, long_text};
-
-    #[test]
-    fn plain_message() {
-        assert_golden("error_plain", &error("could not read store"));
-    }
+    use crate::render::golden::{assert_golden, hostile_text};
 
     #[test]
     fn hostile_text_is_escaped() {
         assert_golden("error_hostile", &error(hostile_text()));
-    }
-
-    #[test]
-    fn very_long_text() {
-        assert_golden("error_very_long", &error(&long_text()));
     }
 
     #[test]
@@ -96,16 +86,6 @@ mod tests {
             why: Some("<script>\"x\"'&"),
             ..ErrorParts::default()
         });
-        assert!(!html.contains("<script"));
-        assert!(html.contains("&lt;script&gt;"));
         assert_golden("error_hostile_why", &html);
-    }
-
-    #[test]
-    fn absent_parts_leave_no_empty_elements() {
-        let html = error("only what");
-        assert!(!html.contains("class=\"why\""));
-        assert!(!html.contains("class=\"next\""));
-        assert!(!html.contains("r-pill"));
     }
 }

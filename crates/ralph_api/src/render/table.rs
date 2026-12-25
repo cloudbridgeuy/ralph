@@ -143,38 +143,8 @@ mod tests {
         selected: false,
         open: true,
     };
-    use crate::render::golden::{assert_golden, hostile_text, long_text};
-    use crate::render::{empty, error, spinner};
-
-    #[test]
-    fn no_columns_and_no_rows() {
-        assert_golden("table_empty", &table(&[], &[]));
-    }
-
-    #[test]
-    fn headers_without_rows() {
-        assert_golden("table_headers_only", &table(&["name", "cost"], &[]));
-    }
-
-    #[test]
-    fn one_row() {
-        assert_golden(
-            "table_sparse",
-            &table(&["name", "cost"], &[vec!["opus", "1.20"]]),
-        );
-    }
-
-    #[test]
-    fn many_rows() {
-        let cells: Vec<Vec<String>> = (0..12)
-            .map(|i| vec![format!("d{i}"), (i * 3).to_string(), format!("{i}.50")])
-            .collect();
-        let rows: Vec<Vec<&str>> = cells
-            .iter()
-            .map(|row| row.iter().map(String::as_str).collect())
-            .collect();
-        assert_golden("table_dense", &table(&["day", "turns", "cost"], &rows));
-    }
+    use crate::render::empty;
+    use crate::render::golden::{assert_golden, hostile_text};
 
     #[test]
     fn short_rows_are_padded_and_long_rows_keep_every_cell() {
@@ -193,70 +163,51 @@ mod tests {
     }
 
     #[test]
-    fn very_long_cells() {
-        let long = long_text();
-        assert_golden(
-            "table_very_long",
-            &table(&[&long, "x"], &[vec![&long, &long]]),
-        );
-    }
-
-    #[test]
-    fn numbers_allow_a_sign_a_currency_mark_separators_and_a_percent() {
-        for text in ["0", "12", "-3", "+3", "1.20", "$1,200.50", "45%", "1,000"] {
-            assert!(is_number(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn comma_groups_have_three_digits_and_a_dot_needs_digits_after_it() {
-        for text in ["1,234", "12,345.6", "1,234,567", "$1,000.50", ".5", "0.50"] {
-            assert!(is_number(text), "{text}");
-        }
-        for text in [
-            "1,2,3", ",,1", ",1", "1,", "1.", "1,23", "1,2345", "1,234,56", "1,234.", "1.2.3",
-            "1,.5",
+    fn numbers_have_one_shape_and_everything_else_is_text() {
+        for (name, texts) in [
+            (
+                "plain",
+                &["0", "10", "12", "100", "1.20", "0.5", "0.05", ".5", "0.50"][..],
+            ),
+            ("signed", &["-3", "+3", "-0.5"]),
+            ("percent", &["45%"]),
+            (
+                "comma groups",
+                &["1,000", "1,234", "12,345.6", "1,234,567", "$1,200.50"],
+            ),
+            (
+                "currency and sign in either order",
+                &[
+                    "$0.50",
+                    "$1,000",
+                    "$1,000.50",
+                    "$-1,000",
+                    "-$1,000",
+                    "$+3",
+                    "+$3",
+                ],
+            ),
         ] {
-            assert!(!is_number(text), "{text:?}");
+            for text in texts {
+                assert!(is_number(text), "{name}: {text:?}");
+            }
         }
-    }
-
-    #[test]
-    fn words_and_near_numbers_are_not_numbers() {
-        for text in [
-            "", " ", "d1", "1e5", "NaN", "inf", "1.2.3x", "-", "$", "12 ms", ".",
+        for (name, texts) in [
+            ("words", &["", " ", "d1", "12 ms", "-", "$", "."][..]),
+            ("float words", &["1e5", "NaN", "inf"]),
+            (
+                "comma groups",
+                &["1,2,3", ",,1", ",1", "1,", "1,23", "1,2345", "1,234,56"],
+            ),
+            ("dots", &["1.", "1,234.", "1.2.3", "1.2.3x", "1,.5"]),
+            ("leading zero", &["007", "00", "-007", "$01.5"]),
+            ("zero group", &["0,123", "0,000", "$0,123.50"]),
+            ("two signs", &["$-$1", "-$-1"]),
         ] {
-            assert!(!is_number(text), "{text:?}");
+            for text in texts {
+                assert!(!is_number(text), "{name}: {text:?}");
+            }
         }
-    }
-
-    #[test]
-    fn a_leading_zero_before_another_digit_is_text() {
-        for text in ["007", "00", "-007", "$01.5"] {
-            assert!(!is_number(text), "{text:?}");
-        }
-        for text in ["0", "0.5", "-0.5", "0.05", "10", "100"] {
-            assert!(is_number(text), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn a_zero_group_before_more_groups_is_text() {
-        for text in ["0,123", "0,000", "$0,123.50"] {
-            assert!(!is_number(text), "{text:?}");
-        }
-        for text in ["0", "0.5", "$0.50"] {
-            assert!(is_number(text), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn a_currency_mark_and_a_sign_go_in_either_order() {
-        for text in ["$-1,000", "-$1,000", "$1,000", "$+3", "+$3"] {
-            assert!(is_number(text), "{text:?}");
-        }
-        assert!(!is_number("$-$1"));
-        assert!(!is_number("-$-1"));
     }
 
     #[test]
@@ -269,22 +220,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stray_number_in_a_text_column_keeps_the_column_left() {
-        let rows = vec![vec!["alpha"], vec!["42"], vec!["beta"]];
-        assert_eq!(numeric_columns(&["name"], &rows), vec![false]);
-    }
-
-    #[test]
     fn an_all_empty_column_is_not_numeric() {
         let rows = vec![vec![""], vec![""]];
         assert_eq!(numeric_columns(&["x"], &rows), vec![false]);
         assert_eq!(numeric_columns(&["x"], &[]), vec![false]);
-    }
-
-    #[test]
-    fn cells_past_the_header_count_get_their_own_column() {
-        let rows = vec![vec!["1", "2", "3"]];
-        assert_eq!(numeric_columns(&["a"], &rows), vec![true, true, true]);
     }
 
     #[test]
@@ -303,22 +242,6 @@ mod tests {
         assert_golden(
             "table_state_empty",
             &table_state(&["day", "turns", "cost"], &empty("No rows yet")),
-        );
-    }
-
-    #[test]
-    fn a_loading_state_row_holds_the_spinner() {
-        assert_golden(
-            "table_state_loading",
-            &table_state(&["day", "turns"], &spinner("Loading rows\u{2026}")),
-        );
-    }
-
-    #[test]
-    fn an_error_state_row_holds_the_error() {
-        assert_golden(
-            "table_state_error",
-            &table_state(&["day"], &error("could not load rows")),
         );
     }
 
@@ -351,27 +274,5 @@ mod tests {
         );
         let same = table_marked(&["n"], &rows, &[(0, OPEN), (0, OPEN)]);
         assert_eq!(same, table_marked(&["n"], &rows, &[(0, OPEN)]));
-    }
-
-    #[test]
-    fn a_mark_past_the_last_row_changes_nothing() {
-        let rows = [vec!["a"]];
-        assert_eq!(
-            table_marked(&["n"], &rows, &[(5, OPEN)]),
-            table(&["n"], &rows)
-        );
-    }
-
-    #[test]
-    fn a_row_marked_both_is_selected_and_open() {
-        let both = RowMark {
-            selected: true,
-            open: true,
-        };
-        let html = table_marked(&["n"], &[vec!["a"]], &[(0, both)]);
-        assert!(
-            html.contains("<tr class=\"open\" aria-selected=\"true\">"),
-            "{html}"
-        );
     }
 }

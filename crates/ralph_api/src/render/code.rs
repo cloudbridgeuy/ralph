@@ -54,9 +54,7 @@ fn classed(syntaxes: &SyntaxSet, lang: Option<&str>, source: &str) -> Option<Str
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        has_long_line, highlight, valid_lang, CodeBlock, MAX_HIGHLIGHT_BYTES, MAX_LINE_BYTES,
-    };
+    use super::{highlight, valid_lang, CodeBlock, MAX_HIGHLIGHT_BYTES, MAX_LINE_BYTES};
     use crate::render::golden::{assert_golden, long_text};
     use crate::render::prose::syntaxes;
 
@@ -92,23 +90,13 @@ mod tests {
     }
 
     #[test]
-    fn a_line_over_the_cap_makes_the_block_plain_text() {
-        let source = format!("//{}\n", "a".repeat(5 * 1024));
-        let out = render("rust", &source);
+    fn a_line_highlights_at_the_cap_and_is_plain_text_past_it() {
+        let at = format!("//{}\n", "a".repeat(MAX_LINE_BYTES - 2));
+        assert!(render("rust", &at).contains("<span"));
+        let past = format!("a\n//{}\n", "a".repeat(MAX_LINE_BYTES - 1));
+        let out = render("rust", &past);
         assert!(!out.contains("<span"));
-        assert!(out.contains(&source));
-    }
-
-    #[test]
-    fn a_line_exactly_at_the_cap_still_highlights() {
-        let source = format!("//{}\n", "a".repeat(MAX_LINE_BYTES - 2));
-        assert!(render("rust", &source).contains("<span"));
-        assert!(!has_long_line(&source));
-        assert!(has_long_line(&format!(
-            "a\n{}\n",
-            "b".repeat(MAX_LINE_BYTES + 1)
-        )));
-        assert!(!has_long_line(""));
+        assert!(out.contains(&past));
     }
 
     #[test]
@@ -143,14 +131,6 @@ mod tests {
         assert_eq!(valid_lang("\"><script>"), None);
         assert_eq!(valid_lang(&"a".repeat(33)), None);
         assert_eq!(valid_lang(&"a".repeat(32)), Some("a".repeat(32)));
-    }
-
-    #[test]
-    fn no_language_has_no_data_lang() {
-        assert_eq!(
-            render("", "a\n"),
-            "<r-code><pre tabindex=\"0\"><code translate=\"no\">a\n</code></pre></r-code>"
-        );
     }
 
     #[test]

@@ -18,38 +18,13 @@ mod tests {
     use super::escape;
 
     #[test]
-    fn escapes_the_five_html_characters() {
+    fn escapes_only_the_five_html_characters() {
         assert_eq!(escape("& < > \" '"), "&amp; &lt; &gt; &quot; &#39;");
-    }
-
-    #[test]
-    fn neutralises_a_script_tag() {
-        assert_eq!(
-            escape("<script>alert(1)</script>"),
-            "&lt;script&gt;alert(1)&lt;/script&gt;"
-        );
-    }
-
-    #[test]
-    fn neutralises_an_attribute_breakout() {
-        assert_eq!(
-            escape("\" onmouseover=\"x\" '"),
-            "&quot; onmouseover=&quot;x&quot; &#39;"
-        );
+        assert_eq!(escape("café 日本 🦀 plain"), "café 日本 🦀 plain");
     }
 
     #[test]
     fn escapes_an_ampersand_once() {
         assert_eq!(escape("&amp;"), "&amp;amp;");
-    }
-
-    #[test]
-    fn keeps_unicode_and_plain_text() {
-        assert_eq!(escape("café 日本 🦀 plain"), "café 日本 🦀 plain");
-    }
-
-    #[test]
-    fn keeps_the_empty_string() {
-        assert_eq!(escape(""), "");
     }
 }

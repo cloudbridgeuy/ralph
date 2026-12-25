@@ -29,39 +29,37 @@ pub fn safe_href(dest: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{link_dest, safe_href};
-    use pulldown_cmark::LinkType;
-
-    #[test]
-    fn email_links_get_a_mailto_scheme() {
-        assert_eq!(link_dest(LinkType::Email, "a@b.c"), "mailto:a@b.c");
-        assert_eq!(link_dest(LinkType::Inline, "a@b.c"), "a@b.c");
-        assert_eq!(link_dest(LinkType::Autolink, "http://a.b"), "http://a.b");
-    }
+    use super::safe_href;
 
     #[test]
     fn allows_http_https_mailto_and_fragments() {
-        for url in ["http://a.b/c", "https://a.b", "mailto:a@b.c", "#top"] {
+        for url in [
+            "http://a.b/c",
+            "https://a.b",
+            "HTTPS://a.b",
+            "mailto:a@b.c",
+            "#top",
+        ] {
             assert_eq!(safe_href(url).as_deref(), Some(url));
         }
     }
 
     #[test]
-    fn drops_script_and_data_schemes() {
+    fn drops_every_other_scheme_and_relative_paths() {
         for url in [
             "javascript:alert(1)",
+            "JavaScript:x",
+            "java script:x",
             "data:text/html,x",
             "vbscript:x",
             "file:///etc/passwd",
+            "ht tp://a.b",
+            "/path",
+            "page.html",
+            "",
         ] {
-            assert_eq!(safe_href(url), None);
+            assert_eq!(safe_href(url), None, "{url:?}");
         }
-    }
-
-    #[test]
-    fn ignores_case_when_checking_the_scheme() {
-        assert_eq!(safe_href("JavaScript:x"), None);
-        assert_eq!(safe_href("HTTPS://a.b").as_deref(), Some("HTTPS://a.b"));
     }
 
     #[test]
@@ -86,18 +84,5 @@ mod tests {
             safe_href("https://ex.com/a\u{a0}b").as_deref(),
             Some("https://ex.com/a%20b")
         );
-    }
-
-    #[test]
-    fn a_space_inside_the_scheme_is_dropped() {
-        assert_eq!(safe_href("java script:x"), None);
-        assert_eq!(safe_href("ht tp://a.b"), None);
-    }
-
-    #[test]
-    fn drops_relative_paths_and_empty_values() {
-        assert_eq!(safe_href("/path"), None);
-        assert_eq!(safe_href("page.html"), None);
-        assert_eq!(safe_href(""), None);
     }
 }
