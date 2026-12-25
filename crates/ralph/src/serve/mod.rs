@@ -25,6 +25,7 @@ mod reopen;
 mod send_it;
 mod sink;
 mod steer;
+mod tour;
 mod turn_end;
 
 use ralph_core::serve_log::{Failure, Scope, ServeEvent};
@@ -46,7 +47,7 @@ use ralph_core::chat_thread::ThreadId;
 use ralph_core::chat_thread_model::ThreadHarness;
 use ralph_core::program_resume::{Departure, ResumeSetting, ResumeTarget};
 use ralph_core::serve::{resolve_serve_store, serve_refusal, ServeMode};
-use ralph_core::serve_drain::{DrainClock, DrainConfig, DrainExit, ForceReason};
+use ralph_core::serve_drain::{DrainActivity, DrainClock, DrainConfig, DrainExit, ForceReason};
 use ralph_core::serve_event_log::{LivenessConfig, ServeId};
 use ralph_core::serve_supervisor::{Effect, Input, Supervisor};
 use ralph_server::chat::claim::ChatClaim;
@@ -84,6 +85,7 @@ struct Host {
     liveness: LivenessConfig,
     stop: AtomicBool,
     exited: AtomicBool,
+    tours: tour::Tours,
     blocked: Mutex<WorkerBlockedMap>,
     harness: ThreadHarness,
     log: ServeLog,
@@ -132,6 +134,7 @@ impl Host {
             liveness: LivenessConfig::default(),
             stop: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            tours: tour::Tours::default(),
             blocked: Mutex::default(),
             harness: ThreadHarness::Claude,
         }
@@ -374,14 +377,15 @@ fn drain_step(
             drive(host, vec![effect])?;
         }
     }
-    if host.exited.load(Ordering::SeqCst) {
-        return Ok(DrainStep::Exited);
-    }
-    let activity = host
-        .supervisor
-        .lock()
-        .map(|supervisor| supervisor.drain_activity())
-        .map_err(|_| POISONED.to_string())?;
+    let activity = match (host.exited.load(Ordering::SeqCst), host.tours.running()) {
+        (true, false) => return Ok(DrainStep::Exited),
+        (true, true) => DrainActivity::WaitingCancel,
+        (false, _) => host
+            .supervisor
+            .lock()
+            .map(|supervisor| supervisor.drain_activity())
+            .map_err(|_| POISONED.to_string())?,
+    };
     Ok(match clock.advance(dt, activity) {
         DrainExit::Continue => DrainStep::Continue,
         DrainExit::Force(reason) => DrainStep::TimedOut(reason),

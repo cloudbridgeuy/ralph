@@ -1,14 +1,28 @@
 use super::catch_up::Missed;
-use super::liveness::reconnect;
+use super::idle::lock;
+use super::liveness::{reconnect, send_ping};
 use super::{
-    after_reconnect, handle, settle, watch, AfterReconnect, Dialed, Loss, Reattach, RemoteSession,
-    NOT_SENT,
+    after_reconnect, handle, read_push, settle, show, watch, AfterReconnect, Dialed, Flow, Loss,
+    Reattach, RemoteSession, NOT_SENT,
 };
+use crate::chat::pane::{Inbound, Panel};
+use crate::chat::tour::writer::waiting_line;
+use crate::chat::tour::{self, charged, closing_line, TourError};
+use crate::signal;
 use ralph_core::cancel::CancelToken;
+use ralph_core::chat_pane::Event;
+use ralph_core::chat_runs::Lands;
 use ralph_core::program_resume::Departure;
 use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
-use ralph_server::chat::serve_proto::TurnCursor;
+use ralph_core::serve_remote::BlobChunk;
+use ralph_core::tour::CheckedBundle;
+use ralph_core::worker::WorkerId;
+use ralph_server::chat::port::SessionPort;
+use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, TourEnding, TurnCursor};
 use std::error::Error;
+use std::time::Instant;
+
+const MAX_TOUR_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) struct Lost {
     pub(super) request: u64,
@@ -73,4 +87,173 @@ pub(super) fn deliver(
         }
         resent = true;
     }
+}
+
+enum TourEnd {
+    Exit,
+    Lost,
+    Refused(String),
+    Stopped(TourEnding),
+    Done {
+        harness: String,
+        bundle: String,
+        usage: String,
+        notices: Vec<String>,
+    },
+}
+
+fn read_tour(remote: &RemoteSession, cancel: &CancelToken) -> Result<TourEnd, Box<dyn Error>> {
+    let mut last_ping = Instant::now();
+    let mut stopping = false;
+    let mut harness = String::new();
+    let mut bundle = String::new();
+    loop {
+        let read = remote.read_frame_with_tick(None, signal::is_terminated, || {
+            let mut wire = lock(&remote.stream);
+            if wire.liveness.ping_due(last_ping.elapsed()) {
+                last_ping = Instant::now();
+                let _ = send_ping(&mut wire);
+            }
+            drop(wire);
+            if cancel.is_cancelled() && !stopping {
+                stopping = true;
+                let _ = remote.write(&ClientMsg::HoldEnd);
+            }
+        })?;
+        let Some(msg) = read else {
+            return Ok(TourEnd::Exit);
+        };
+        if let Some(push) = read_push(&msg) {
+            show(&remote.alert, push);
+            continue;
+        }
+        match msg {
+            ServerMsg::Notice { text } => remote.say(Lands::Output, &text),
+            ServerMsg::TourStarted {
+                harness: writer,
+                model,
+                tools,
+            } => {
+                remote.say(Lands::Output, &waiting_line(&writer, &model, tools));
+                harness = writer;
+            }
+            ServerMsg::BlobChunk(BlobChunk::Utf8(part))
+                if bundle.len() + part.len() <= MAX_TOUR_BYTES =>
+            {
+                bundle.push_str(&part);
+            }
+            ServerMsg::TourDone { usage, notices } => {
+                return Ok(TourEnd::Done {
+                    harness,
+                    bundle,
+                    usage,
+                    notices,
+                })
+            }
+            ServerMsg::TourStopped(ending) => return Ok(TourEnd::Stopped(ending)),
+            ServerMsg::Error { message } => return Ok(TourEnd::Refused(message)),
+            _ => return Ok(TourEnd::Lost),
+        }
+    }
+}
+
+pub(super) fn tour_with<P>(
+    remote: &RemoteSession,
+    worker: &WorkerId,
+    cancel: &CancelToken,
+    ready: impl FnOnce() -> Result<P, String>,
+    play: impl FnOnce(P, &CheckedBundle, &[String]) -> Result<(), String>,
+) -> Result<Flow, Box<dyn Error>> {
+    let fail = |error: TourError| {
+        remote.printer.line(&closing_line(&error, worker));
+        Ok(Flow::Continue)
+    };
+    let player = match ready() {
+        Ok(player) => player,
+        Err(message) => return fail(TourError::Failed(message)),
+    };
+    let request = ClientMsg::Tour {
+        thread: remote.attached.borrow().clone(),
+        worker: worker.clone(),
+    };
+    if remote.write(&request).is_err() {
+        lock(&remote.stream).mark_dead();
+        return fail(TourError::Failed(
+            "the connection to ralph serve ended before the request was sent.".into(),
+        ));
+    }
+    match read_tour(remote, cancel).unwrap_or(TourEnd::Lost) {
+        TourEnd::Exit => Ok(Flow::Exit),
+        TourEnd::Lost => {
+            lock(&remote.stream).mark_dead();
+            remote.end_session();
+            remote.printer.line(&format!(
+                "Tour lost: the connection to ralph serve ended. A charge may apply. The tour was not sent again. Use /diff worker {worker}."
+            ));
+            Ok(Flow::Continue)
+        }
+        TourEnd::Refused(message) => fail(TourError::Failed(message)),
+        TourEnd::Stopped(TourEnding::Failed { message, usage }) => {
+            if let Some(usage) = usage {
+                remote.say(Lands::Output, &usage);
+            }
+            fail(TourError::Failed(message))
+        }
+        TourEnd::Stopped(TourEnding::CancelledBeforeWriter) => {
+            remote.printer.line(&format!(
+                "Tour cancelled before the writer started. No charge applies. Use /diff worker {worker}."
+            ));
+            Ok(Flow::Continue)
+        }
+        TourEnd::Stopped(TourEnding::CancelledAfterWriter { usage }) => {
+            remote.say(Lands::Output, &usage);
+            fail(TourError::Cancelled)
+        }
+        TourEnd::Done {
+            harness,
+            bundle,
+            usage,
+            notices,
+        } => {
+            remote.say(Lands::Output, &usage);
+            CheckedBundle::decode(&bundle)
+                .map_err(|error| TourError::Failed(error.to_string()))
+                .and_then(|checked| {
+                    if cancel.is_cancelled() {
+                        return Err(TourError::Cancelled);
+                    }
+                    play(player, &checked, &notices).map_err(TourError::Failed)
+                })
+                .map_or_else(
+                    |error| fail(charged(error, &harness)),
+                    |()| Ok(Flow::Continue),
+                )
+        }
+    }
+}
+
+struct PaneStop<'a>(Option<&'a Panel>);
+
+impl<'a> PaneStop<'a> {
+    fn offer(link: Option<&'a Panel>, cancel: &CancelToken) -> Self {
+        if let Some(link) = link {
+            let _ = link.to.send(Inbound::HoldStarted(cancel.clone()));
+        }
+        Self(link)
+    }
+}
+
+impl Drop for PaneStop<'_> {
+    fn drop(&mut self) {
+        if let Some(link) = self.0 {
+            let _ = link.to.send(Inbound::Event(Event::HoldEnded));
+        }
+    }
+}
+
+pub(super) fn run_tour(remote: &RemoteSession, worker: &WorkerId) -> Result<Flow, Box<dyn Error>> {
+    let cancel = CancelToken::default();
+    let _armed = signal::arm(&cancel);
+    let _pane = PaneStop::offer(remote.typing.link.as_ref(), &cancel);
+    tour_with(remote, worker, &cancel, tour::ready, tour::Ready::play)
 }

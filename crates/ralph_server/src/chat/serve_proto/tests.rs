@@ -27,7 +27,7 @@ fn hold_snapshot_round_trips() {
         serde_json::to_value(decoded.body).unwrap(),
         serde_json::to_value(&frame).unwrap()
     );
-    let old = r#"{"v":21,"id":1,"body":{"type":"hold","thread":null,"line":"/hold"}}"#;
+    let old = r#"{"v":22,"id":1,"body":{"type":"hold","thread":null,"line":"/hold"}}"#;
     assert!(matches!(
         decode_frame::<ClientMsg>(old).unwrap().body,
         ClientMsg::Hold {
@@ -237,7 +237,7 @@ fn blocked_frames_carry_the_label_and_keep_the_id() {
 
 #[test]
 fn a_blocked_frame_without_a_label_still_parses() {
-    let line = r#"{"v":21,"id":0,"body":{"type":"push","seq":1,"event":{"kind":"blocked","thread":"t4","worker":"w1","content":null}}}"#;
+    let line = r#"{"v":22,"id":0,"body":{"type":"push","seq":1,"event":{"kind":"blocked","thread":"t4","worker":"w1","content":null}}}"#;
     let frame = decode_frame::<ServerMsg>(line).unwrap();
     assert!(matches!(
         frame.body,
@@ -402,7 +402,7 @@ fn status_frame_reports_sorted_blocked_workers_and_unread() {
     let line = encode_frame(5, &status_frame(&status, 3, Phase::Prompt));
     assert_eq!(
         line.trim_end(),
-        r#"{"v":21,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0,"bar":{"label":{"name":"","thread":null,"alias":null,"resolved":null},"unread":2,"stage":0,"napping":false,"workers":[{"id":"b","state":{"Live":"Permission"}},{"id":"c","state":{"Live":"Running"}},{"id":"a","state":{"Live":"Permission"}}],"watches":[],"schedule":[],"process":null}}}"#
+        r#"{"v":22,"id":5,"body":{"type":"status","report":{"state":{"Blocked":"Question"},"msg":"2 worker reports"},"unread":2,"blocked":["a","b"],"turns":3,"stage":0,"bar":{"label":{"name":"","thread":null,"alias":null,"resolved":null},"unread":2,"stage":0,"napping":false,"workers":[{"id":"b","state":{"Live":"Permission"}},{"id":"c","state":{"Live":"Running"}},{"id":"a","state":{"Live":"Permission"}}],"watches":[],"schedule":[],"process":null}}}"#
     );
 }
 
@@ -420,7 +420,7 @@ fn thread_live_frames_round_trip_on_current_version() {
     let req = encode_frame(2, &ClientMsg::ThreadLive);
     assert_eq!(
         req.trim_end(),
-        r#"{"v":21,"id":2,"body":{"type":"thread_live"}}"#
+        r#"{"v":22,"id":2,"body":{"type":"thread_live"}}"#
     );
     assert_eq!(
         decode_frame::<ClientMsg>(&req).unwrap().body,
@@ -434,7 +434,7 @@ fn thread_live_frames_round_trip_on_current_version() {
     let line = encode_frame(2, &reply);
     assert_eq!(
         line.trim_end(),
-        r#"{"v":21,"id":2,"body":{"type":"thread_live","open":["t1"],"busy":["t1"],"attached":[]}}"#
+        r#"{"v":22,"id":2,"body":{"type":"thread_live","open":["t1"],"busy":["t1"],"attached":[]}}"#
     );
     assert!(matches!(
         decode_frame::<ServerMsg>(&line).unwrap().body,
@@ -464,13 +464,13 @@ fn a_cancel_travels_under_the_cancel_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":21,"id":4,"body":{"type":"cancel","thread":"side"}}"#
+        r#"{"v":22,"id":4,"body":{"type":"cancel","thread":"side"}}"#
     );
 }
 
 #[test]
 fn a_question_and_its_reply_survive_the_wire() {
-    let ask = r#"{"v":21,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
+    let ask = r#"{"v":22,"id":6,"body":{"type":"ask","ask":{"kind":"line","prompt":"Arm it? "}}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     let ServerMsg::Ask {
         ask: AskKind::Line { prompt },
@@ -491,7 +491,7 @@ fn a_question_and_its_reply_survive_the_wire() {
         );
         assert_eq!(
             line.trim_end(),
-            format!(r#"{{"v":21,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
+            format!(r#"{{"v":22,"id":7,"body":{{"type":"reply","answer":{json}}}}}"#)
         );
         let back = decode_frame::<ClientMsg>(line.trim_end()).unwrap();
         assert_eq!(back.body, ClientMsg::Reply { answer: reply });
@@ -504,7 +504,7 @@ fn a_question_and_its_reply_survive_the_wire() {
     );
     assert_eq!(
         notice.trim_end(),
-        r#"{"v":21,"id":5,"body":{"type":"notice","text":"armed"}}"#
+        r#"{"v":22,"id":5,"body":{"type":"notice","text":"armed"}}"#
     );
 }
 
@@ -518,16 +518,16 @@ fn a_turn_event_travels_under_the_turn_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":21,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
+        r#"{"v":22,"id":3,"body":{"type":"turn","event":{"Busy":"Tool"}}}"#
     );
 }
 
 #[test]
 fn a_close_ask_survives_the_wire() {
-    let ask = r#"{"v":21,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
+    let ask = r#"{"v":22,"id":8,"body":{"type":"close_ask","name":"side","thread":"t1","auto":"merge","id":1}}"#;
     let decoded = decode_frame::<ServerMsg>(ask).unwrap();
     assert_eq!(encode_frame(8, &decoded.body).trim_end(), ask);
-    let settle = r#"{"v":21,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
+    let settle = r#"{"v":22,"id":9,"body":{"type":"thread","op":"settle","name":"side","id":1,"consent":"Yes"}}"#;
     let ClientMsg::Thread(cmd) = decode_frame::<ClientMsg>(settle).unwrap().body else {
         panic!("not a thread frame");
     };
@@ -558,7 +558,7 @@ fn a_thread_command_travels_under_the_thread_type() {
     );
     assert_eq!(
         line.trim_end(),
-        r#"{"v":21,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
+        r#"{"v":22,"id":2,"body":{"type":"thread","op":"pull","name":"auth"}}"#
     );
 }
 
@@ -689,7 +689,7 @@ fn a_wire_report_keeps_every_field_and_writes_the_status_string() {
 
 #[test]
 fn an_inbox_frame_with_an_unknown_status_decodes() {
-    let line = r#"{"v":21,"id":0,"body":{"type":"push","seq":1,"event":{"kind":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}}"#;
+    let line = r#"{"v":22,"id":0,"body":{"type":"push","seq":1,"event":{"kind":"inbox","thread":null,"unread":1,"report":{"worker":"w1","at":"now","status":"from-the-future","text":"hi"}}}}"#;
     let body = decode_frame::<ServerMsg>(line).unwrap().body;
     assert!(matches!(
         body,
@@ -862,7 +862,7 @@ fn call_tool_turn_frame_round_trips_json() {
     );
     assert_eq!(
         serde_json::from_str::<Value>(&line).unwrap(),
-        json!({"v":21,"id":3,"body":{"type":"turn","event":{"Blocks":[
+        json!({"v":22,"id":3,"body":{"type":"turn","event":{"Blocks":[
             {"type":"tool_invocation", "tool_name":"mcp__mcptools__call_tool", "invocation_type":"call_tool", "target":"linear_issue_get", "permissions":{"allow_writes":true,"allow_spend":false}, "summary":"Lookup"},
             {"type":"tool_result", "tool_name":"mcp__mcptools__call_tool", "is_error":false, "result_type":"call_tool", "target":"linear_issue_get", "content":"done", "truncated":false}
         ]}}})
@@ -909,6 +909,78 @@ fn call_tool_frame_clips_utf8_and_keeps_target() {
 }
 
 mod worker;
+
+#[test]
+fn v22_tour_round_trips() {
+    let ask = ClientMsg::Tour {
+        thread: Some(tref("side")),
+        worker: WorkerId::parse("w1").unwrap(),
+    };
+    let line = encode_frame(3, &ask);
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap(),
+        json!({"v": 22, "id": 3, "body": {"type": "tour", "thread": "side", "worker": "w1"}})
+    );
+    assert_eq!(decode_frame::<ClientMsg>(&line).unwrap().body, ask);
+    for (frame, body) in [
+        (
+            ServerMsg::TourStarted {
+                harness: "codex".into(),
+                model: "gpt-6".into(),
+                tools: true,
+            },
+            json!({"type": "tour_started", "harness": "codex", "model": "gpt-6", "tools": true}),
+        ),
+        (
+            ServerMsg::TourDone {
+                usage: "codex · gpt-6 · tokens unknown · no price".into(),
+                notices: vec!["Plan skipped.".into()],
+            },
+            json!({"type": "tour_done", "usage": "codex · gpt-6 · tokens unknown · no price", "notices": ["Plan skipped."]}),
+        ),
+        (
+            ServerMsg::TourStopped(TourEnding::Failed {
+                message: "bad story".into(),
+                usage: Some("codex · gpt-6 · no price".into()),
+            }),
+            json!({"type": "tour_stopped", "ending": "failed", "message": "bad story", "usage": "codex · gpt-6 · no price"}),
+        ),
+    ] {
+        let line = encode_frame(3, &frame);
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({"v": 22, "id": 3, "body": body})
+        );
+        let decoded = decode_frame::<ServerMsg>(&line).unwrap();
+        assert_eq!(serde_json::to_value(decoded.body).unwrap(), body);
+    }
+    for worker in ["../w1", ""] {
+        let bad =
+            json!({"v": 22, "id": 3, "body": {"type": "tour", "thread": null, "worker": worker}});
+        assert!(decode_frame::<ClientMsg>(&bad.to_string()).is_err());
+    }
+}
+
+#[test]
+fn v22_every_tour_ending_round_trips() {
+    let stopped = |body: Value| json!({"v": 22, "id": 3, "body": body}).to_string();
+    for body in [
+        json!({"type": "tour_stopped", "ending": "failed", "message": "bad story", "usage": "no price"}),
+        json!({"type": "tour_stopped", "ending": "failed", "message": "no writer", "usage": null}),
+        json!({"type": "tour_stopped", "ending": "cancelled_before_writer"}),
+        json!({"type": "tour_stopped", "ending": "cancelled_after_writer", "usage": "no price"}),
+    ] {
+        let decoded = decode_frame::<ServerMsg>(&stopped(body.clone())).unwrap();
+        assert_eq!(serde_json::to_value(decoded.body).unwrap(), body);
+    }
+    for body in [
+        json!({"type": "tour_stopped", "ending": "cancelled"}),
+        json!({"type": "tour_stopped", "ending": "cancelled_after_writer"}),
+        json!({"type": "tour_failed", "message": "stopped", "usage": null, "cancelled": true}),
+    ] {
+        assert!(decode_frame::<ServerMsg>(&stopped(body)).is_err());
+    }
+}
 
 mod chat_tools;
 mod remote_io;

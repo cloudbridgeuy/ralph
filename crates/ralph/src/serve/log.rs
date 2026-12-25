@@ -229,6 +229,7 @@ pub(super) fn request_name(message: &ralph_server::chat::serve_proto::ClientMsg)
         ralph_server::chat::serve_proto::ClientMsg::History { .. } => "history",
         ralph_server::chat::serve_proto::ClientMsg::Threads => "threads",
         ralph_server::chat::serve_proto::ClientMsg::Diff { .. } => "diff",
+        ralph_server::chat::serve_proto::ClientMsg::Tour { .. } => "tour",
         ralph_server::chat::serve_proto::ClientMsg::View { .. } => "view",
         ralph_server::chat::serve_proto::ClientMsg::ReadImage { .. } => "read_image",
         ralph_server::chat::serve_proto::ClientMsg::Attachment(..) => "attachment",

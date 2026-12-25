@@ -11,6 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::path::Path;
 
+const PLANS: &str = "/tmp/ralph-plans";
+
 #[derive(Debug)]
 pub(crate) enum TourError {
     Cancelled,
@@ -32,7 +34,7 @@ impl std::fmt::Display for TourError {
     }
 }
 
-fn closing_line(error: &TourError, worker: &WorkerId) -> String {
+pub(crate) fn closing_line(error: &TourError, worker: &WorkerId) -> String {
     match error {
         TourError::Failed(message) if message.contains("/diff worker") => error.to_string(),
         _ => format!("{error} Use /diff worker {worker}."),
@@ -51,7 +53,7 @@ fn check_version(version: &str) -> Result<(), String> {
     }
 }
 
-struct Written {
+pub(crate) struct Written {
     raw: String,
     evidence: Option<Evidence>,
 }
@@ -65,6 +67,110 @@ impl From<String> for Written {
     }
 }
 
+pub(crate) struct Ready(player::Player);
+
+pub(crate) fn ready() -> Result<Ready, String> {
+    let player = player::probe()?;
+    check_version(&player.version)?;
+    Ok(Ready(player))
+}
+
+impl Ready {
+    pub(crate) fn play(self, checked: &CheckedBundle, notices: &[String]) -> Result<(), String> {
+        self.0.play(checked, notices)
+    }
+}
+
+pub(crate) struct Gathered {
+    pinned: source::Pinned,
+    key: String,
+}
+
+pub(crate) struct Draft {
+    brief: source::Brief,
+    pub(crate) writer: writer::Writer,
+    prompt: String,
+}
+
+type Sent = (Result<String, TourError>, String);
+
+impl Gathered {
+    pub(crate) fn capture(
+        store: &Path,
+        cwd: &Path,
+        worker: &WorkerId,
+        out: &mut dyn Write,
+    ) -> Result<Self, String> {
+        let mut pinned = source::capture(store, cwd, worker)?;
+        pinned.write_skips(out)?;
+        let key = pinned.ticket()?.key;
+        source::gather_logs(&mut pinned, Path::new(PLANS), &key)?;
+        Ok(Self { pinned, key })
+    }
+
+    pub(crate) fn draft(&self, store: &Path, worker: &WorkerId) -> Result<Draft, String> {
+        let (_, title, body) = source::ticket(&self.pinned)?;
+        let mut brief = source::brief(Path::new(PLANS), &self.key)?;
+        let writer = writer::Writer::prepare(store, worker)?;
+        brief.recheck_before()?;
+        let prompt = source::prompt(&title, &body, &self.pinned, &brief)?;
+        self.pinned.recheck()?;
+        Ok(Draft {
+            brief,
+            writer,
+            prompt,
+        })
+    }
+
+    pub(crate) fn generate<R: Into<Written>>(
+        &self,
+        write: impl FnOnce(&str) -> Result<R, TourError>,
+    ) -> Result<CheckedBundle, TourError> {
+        generate(&self.pinned.evidence, Some(&self.key), write)
+    }
+
+    pub(crate) fn notices(&self) -> Result<Vec<String>, String> {
+        let moved = self.pinned.recheck_after_spend()?;
+        Ok(self.pinned.viewer_notices(moved))
+    }
+}
+
+impl Draft {
+    pub(crate) fn write(
+        self,
+        gathered: &Gathered,
+        send: impl FnOnce(writer::Writer, &str) -> Sent,
+        spent: impl FnOnce(String) -> Result<(), String>,
+    ) -> Result<Written, TourError> {
+        let mut brief = self.brief;
+        let (reply, cost) = send(self.writer, &self.prompt);
+        spent(cost)?;
+        let raw = reply?;
+        brief.recheck_after()?;
+        let mut evidence = gathered.pinned.evidence.clone();
+        evidence.brief = brief.viewer_notice();
+        Ok(Written {
+            raw,
+            evidence: Some(evidence),
+        })
+    }
+}
+
+fn generate<R: Into<Written>>(
+    evidence: &Evidence,
+    ticket: Option<&str>,
+    write: impl FnOnce(&str) -> Result<R, TourError>,
+) -> Result<CheckedBundle, TourError> {
+    let ticket = ticket
+        .filter(|ticket| !ticket.trim().is_empty())
+        .ok_or_else(|| "Worker has no ticket".to_owned())?;
+    let written = write(ticket)?.into();
+    Ok(
+        tour::check(&written.raw, written.evidence.as_ref().unwrap_or(evidence))
+            .map_err(|error| error.to_string())?,
+    )
+}
+
 fn run_with<R: Into<Written>>(
     evidence: &Evidence,
     ticket: Option<&str>,
@@ -73,13 +179,18 @@ fn run_with<R: Into<Written>>(
     play: impl FnOnce(&CheckedBundle) -> Result<(), String>,
 ) -> Result<(), TourError> {
     check_version(&probe()?)?;
-    let ticket = ticket
-        .filter(|ticket| !ticket.trim().is_empty())
-        .ok_or_else(|| "Worker has no ticket".to_owned())?;
-    let written = write(ticket)?.into();
-    let checked = tour::check(&written.raw, written.evidence.as_ref().unwrap_or(evidence))
-        .map_err(|error| error.to_string())?;
-    Ok(play(&checked)?)
+    Ok(play(&generate(evidence, ticket, write)?)?)
+}
+
+pub(crate) fn charged(error: TourError, harness: &str) -> TourError {
+    match error {
+        TourError::Failed(message) if !message.contains("A charge may apply") => {
+            TourError::Failed(format!(
+                "Tour from {harness} failed during validation or playback: {message}. A charge may apply"
+            ))
+        }
+        error => error,
+    }
 }
 
 pub(super) fn run(
@@ -94,65 +205,47 @@ pub(super) fn run(
     out.flush()
 }
 
+fn say(out: &mut dyn Write, line: &str) -> Result<(), String> {
+    writeln!(out, "{line}")
+        .and_then(|()| out.flush())
+        .map_err(|error| error.to_string())
+}
+
 fn run_local(
     store: &Path,
     cwd: &Path,
     worker: &WorkerId,
     out: &mut dyn Write,
 ) -> Result<(), TourError> {
-    let mut pinned = source::capture(store, cwd, worker)?;
-    pinned.write_skips(out)?;
-    let ticket = pinned.ticket()?;
-    let root = Path::new("/tmp/ralph-plans");
-    source::gather_logs(&mut pinned, root, &ticket.key)?;
+    let gathered = Gathered::capture(store, cwd, worker, out)?;
     let player = RefCell::new(None);
     let launched = Cell::new(None);
     run_with(
-        &pinned.evidence,
-        Some(&ticket.key),
+        &gathered.pinned.evidence,
+        Some(&gathered.key),
         || {
-            let ready = player::probe()?;
-            let version = ready.version.clone();
+            let ready = ready()?;
+            let version = ready.0.version.clone();
             player.replace(Some(ready));
             Ok(version)
         },
         |_| {
-            let (_, title, body) = source::ticket(&pinned)?;
-            let mut brief = source::brief(root, &ticket.key)?;
-            let writer = writer::Writer::prepare(store, worker)?;
-            brief.recheck_before()?;
-            let prompt = source::prompt(&title, &body, &pinned, &brief)?;
-            pinned.recheck()?;
-            writeln!(out, "{}", writer.waiting()).map_err(|error| error.to_string())?;
-            out.flush().map_err(|error| error.to_string())?;
-            launched.set(Some(writer.command().harness.caps().harness));
-            let (reply, cost) = writer.write(&prompt);
-            writeln!(out, "{cost}").map_err(|error| error.to_string())?;
-            out.flush().map_err(|error| error.to_string())?;
-            let raw = reply?;
-            brief.recheck_after()?;
-            let mut evidence = pinned.evidence.clone();
-            evidence.brief = brief.viewer_notice();
-            Ok(Written {
-                raw,
-                evidence: Some(evidence),
-            })
+            let draft = gathered.draft(store, worker)?;
+            say(out, &draft.writer.waiting())?;
+            launched.set(Some(draft.writer.identity().harness));
+            draft.write(&gathered, writer::Writer::write, |cost| say(out, &cost))
         },
         |checked| {
-            let moved = pinned.recheck_after_spend()?;
+            let notices = gathered.notices()?;
             player
                 .borrow_mut()
                 .take()
                 .ok_or("Neovim player unavailable after the probe")?
-                .play(checked, &pinned.viewer_notices(moved))
+                .play(checked, &notices)
         },
     )
-    .map_err(|error| match (error, launched.get()) {
-        (TourError::Failed(message), Some(harness)) if !message.contains("A charge may apply") => {
-            TourError::Failed(format!(
-                "Tour from {harness} failed during validation or playback: {message}. A charge may apply"
-            ))
-        }
-        (error, _) => error,
+    .map_err(|error| match launched.get() {
+        Some(harness) => charged(error, harness),
+        None => error,
     })
 }

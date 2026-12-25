@@ -10,6 +10,7 @@ use ralph_core::diff_command::DiffTarget;
 use ralph_core::serve_close::{CloseId, Consent};
 use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
 use ralph_core::serve_remote::RemotePath;
+use ralph_core::worker::WorkerId;
 use ralph_server::chat::serve_proto::{
     AttachmentMsg, ClientMsg, EventSeq, FollowMark, HistoryOp, MuteOp, PingToken, SendTarget,
     ServeId, Shows, StageForm, SteerTo, ThreadRequest, WatchMode, WireScreen,
@@ -99,6 +100,10 @@ pub(in crate::serve) enum Action {
         thread: Option<ThreadRef>,
         target: DiffTarget,
     },
+    Tour {
+        thread: Option<ThreadRef>,
+        worker: WorkerId,
+    },
     View {
         thread: Option<ThreadRef>,
         path: ViewPath,
@@ -152,6 +157,7 @@ pub(super) fn closes_on_error(action: &Action) -> bool {
             | Action::History { .. }
             | Action::Threads
             | Action::Diff { .. }
+            | Action::Tour { .. }
             | Action::View { .. }
             | Action::ReadImage { .. }
             | Action::Attachment(_)
@@ -258,6 +264,7 @@ pub(super) fn classify(greeted: bool, frame: Result<ClientMsg, String>) -> Actio
         Ok(ClientMsg::History { thread, op }) => Action::History { thread, op },
         Ok(ClientMsg::Threads) => Action::Threads,
         Ok(ClientMsg::Diff { thread, target }) => Action::Diff { thread, target },
+        Ok(ClientMsg::Tour { thread, worker }) => Action::Tour { thread, worker },
         Ok(ClientMsg::View { thread, path }) => Action::View { thread, path },
         Ok(ClientMsg::ReadImage { thread, path }) => Action::ReadImage { thread, path },
         Ok(ClientMsg::Attachment(msg)) => Action::Attachment(msg),

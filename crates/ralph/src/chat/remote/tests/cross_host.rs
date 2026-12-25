@@ -41,10 +41,10 @@ fn refused_by_a_serve_speaking(older: u32) -> String {
 }
 
 #[test]
-fn a_v21_client_on_a_v20_serve_is_refused_with_a_clear_message() {
+fn a_v22_client_on_a_v21_serve_is_refused_with_a_clear_message() {
     assert_eq!(
-        refused_by_a_serve_speaking(20),
-        "Protocol version mismatch: ralph serve speaks v20, this ralph chat speaks v21. Update or restart ralph so both hosts run the same version."
+        refused_by_a_serve_speaking(21),
+        "Protocol version mismatch: ralph serve speaks v21, this ralph chat speaks v22. Update or restart ralph so both hosts run the same version."
     );
 }
 
@@ -860,4 +860,37 @@ fn a_connected_client_sends_a_skill_close_to_a_command() {
     server.read_to_string(&mut frames).unwrap();
     let sent = decode_frame::<ClientMsg>(frames.lines().next().unwrap()).unwrap();
     assert!(matches!(sent.body, ClientMsg::Send { text, .. } if text == "/threads ls"));
+}
+
+#[test]
+fn connected_tour_completes_server_workers() {
+    use ralph_core::chat_status::{Status, WorkerActivity, WorkerState};
+    use ralph_core::program_status::Phase;
+    use ralph_core::workers_view::RowState;
+    use ralph_server::chat::serve_proto::status_frame;
+    use reedline::Completer;
+
+    let (session, _pair) = pair_session(Duration::from_secs(2));
+    let status = Status {
+        workers: vec![WorkerState {
+            id: "w1".to_string(),
+            state: RowState::Live(WorkerActivity::Running),
+        }],
+        ..Status::default()
+    };
+    super::super::idle::lock(&session.stream)
+        .live
+        .takes(1, &status_frame(&status, 0, Phase::Prompt));
+    let mut completer = super::super::editor::remote_completer(
+        std::sync::Arc::clone(&session.stream),
+        at(Path::new("/nonexistent/serve.sock")),
+        None,
+    );
+    let hits: Vec<String> = completer
+        .complete("/tour worker w", 14)
+        .suggestions()
+        .iter()
+        .map(|hit| hit.value.clone())
+        .collect();
+    assert_eq!(hits, ["w1"]);
 }

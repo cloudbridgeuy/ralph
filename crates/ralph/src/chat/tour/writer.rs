@@ -1,5 +1,6 @@
 use super::TourError;
 use crate::memory_pass::text::{self, CuratorRows, TextAttempt, TextCommand};
+use ralph_core::cancel::CancelToken;
 use ralph_core::chat_memory::{CallSite, LedgerRow};
 use ralph_core::wire::price::PriceOverride;
 use ralph_core::wire::provider::{provider, ProviderId};
@@ -15,6 +16,21 @@ pub(crate) struct Writer {
     store: String,
     prices: BTreeMap<String, PriceOverride>,
     ledger: PathBuf,
+}
+
+pub(crate) struct Identity {
+    pub(crate) harness: &'static str,
+    pub(crate) model: String,
+    pub(crate) tools: bool,
+}
+
+pub(crate) fn waiting_line(harness: &str, model: &str, tools: bool) -> String {
+    let tools = if tools {
+        " Tools may be available."
+    } else {
+        ""
+    };
+    format!("Writing tour with {harness} · {model}…{tools}")
 }
 
 impl Writer {
@@ -48,25 +64,35 @@ impl Writer {
         &self.command
     }
 
-    pub(crate) fn waiting(&self) -> String {
+    pub(crate) fn identity(&self) -> Identity {
         let command = self.command();
-        let harness = command.harness.caps().harness;
-        let model = command.harness.ran_model(None, command.model.as_deref());
-        let tools = if command.harness.text_policy().all_tools_disabled {
-            ""
-        } else {
-            " Tools may be available."
-        };
-        format!("Writing tour with {harness} · {model}…{tools}")
+        Identity {
+            harness: command.harness.caps().harness,
+            model: command.harness.ran_model(None, command.model.as_deref()),
+            tools: !command.harness.text_policy().all_tools_disabled,
+        }
+    }
+
+    pub(crate) fn waiting(&self) -> String {
+        let identity = self.identity();
+        waiting_line(identity.harness, &identity.model, identity.tools)
     }
 
     pub(crate) fn write(self, prompt: &str) -> (Result<String, TourError>, String) {
-        let ledger = self.ledger.clone();
-        let cancel = ralph_core::cancel::CancelToken::default();
+        let cancel = CancelToken::default();
         let _armed = crate::signal::arm(&cancel);
+        self.write_until(prompt, &cancel)
+    }
+
+    pub(crate) fn write_until(
+        self,
+        prompt: &str,
+        cancel: &CancelToken,
+    ) -> (Result<String, TourError>, String) {
+        let ledger = self.ledger.clone();
         let (reply, cost) = self.write_with(
             prompt,
-            |command, input| text::invoke_tour_text(command, input, &cancel),
+            |command, input| text::invoke_tour_text(command, input, cancel),
             |rows| {
                 ralph_server::warn::warn_if_err(
                     ralph_server::ledger::record_all(&ledger, rows),
