@@ -40,7 +40,7 @@ pub struct TestServer {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     _store: tempfile::TempDir,
-    _global: tempfile::TempDir,
+    global: tempfile::TempDir,
 }
 
 impl TestServer {
@@ -85,7 +85,7 @@ impl TestServer {
             stop,
             thread: Some(thread),
             _store: store,
-            _global: global,
+            global,
         }
     }
 
@@ -110,6 +110,10 @@ impl TestServer {
 
     pub fn store_path(&self) -> &Path {
         self._store.path()
+    }
+
+    pub fn global_path(&self) -> &Path {
+        self.global.path()
     }
 
     pub fn token(&self) -> &str {
