@@ -1,3 +1,4 @@
+use super::TourError;
 use crate::memory_pass::text::{self, CuratorRows, TextAttempt, TextCommand};
 use ralph_core::chat_memory::{CallSite, LedgerRow};
 use ralph_core::wire::price::PriceOverride;
@@ -59,9 +60,8 @@ impl Writer {
         format!("Writing tour with {harness} · {model}…{tools}")
     }
 
-    pub(crate) fn write(self, prompt: &str) -> (Result<String, String>, String) {
+    pub(crate) fn write(self, prompt: &str) -> (Result<String, TourError>, String) {
         let ledger = self.ledger.clone();
-        let worker = self.worker.clone();
         let cancel = ralph_core::cancel::CancelToken::default();
         let _armed = crate::signal::arm(&cancel);
         let (reply, cost) = self.write_with(
@@ -75,14 +75,9 @@ impl Writer {
             },
         );
         if cancel.is_cancelled() {
-            (
-                Err(format!(
-                    "Tour cancelled. A charge may apply. Use /diff worker {worker}."
-                )),
-                cost,
-            )
+            (Err(TourError::Cancelled), cost)
         } else {
-            (reply, cost)
+            (reply.map_err(TourError::Failed), cost)
         }
     }
 

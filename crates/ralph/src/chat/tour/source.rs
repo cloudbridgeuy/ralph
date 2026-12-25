@@ -1,4 +1,4 @@
-use ralph_core::changes::{diff_base, DiffBase, ScopeQuery};
+use ralph_core::changes::{diff_base, merge_tree_args, merged_tree, DiffBase, ScopeQuery};
 use ralph_core::snapshot::{parse_snapshot_base, worker_ref_prefix};
 use ralph_core::tour::{BriefNotice, Evidence, SourceFile, TestLog, TestOutcome};
 use ralph_core::worker::{decode_spawn_record, spawn_record_path, SpawnRecord, WorkerId};
@@ -8,6 +8,7 @@ use ralph_server::tool_path::tool_command;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -143,7 +144,59 @@ fn spawn(store: &Path, worker: &WorkerId) -> Result<(String, SpawnRecord), Strin
     Ok((raw, record))
 }
 
+struct Rebased {
+    repo: tempfile::TempDir,
+    tree: String,
+}
+
+fn rebase(side: &Path, cwd: &Path, merge: &[String]) -> Result<Rebased, String> {
+    let common = output(
+        tool_command("git")
+            .arg("--no-optional-locks")
+            .arg("-C")
+            .arg(cwd)
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+        PROMPT_LIMIT,
+    )?;
+    let common = common.strip_suffix(b"\n").unwrap_or(&common);
+    let repo = tempfile::tempdir().map_err(|e| e.to_string())?;
+    output(
+        tool_command("git")
+            .args(["init", "--bare", "-q", "--template="])
+            .arg(repo.path()),
+        PROMPT_LIMIT,
+    )?;
+    let info = repo.path().join("objects/info");
+    std::fs::create_dir_all(&info).map_err(|e| e.to_string())?;
+    let objects = side
+        .join("objects")
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let alternates = [objects.as_os_str().as_bytes(), b"\n", common, b"/objects\n"].concat();
+    std::fs::write(info.join("alternates"), alternates).map_err(|e| e.to_string())?;
+    let args: Vec<_> = merge.iter().skip(1).map(String::as_str).collect();
+    let merged = git_text(repo.path(), &args).map_err(|error| {
+        format!("Tour could not separate upstream changes: {error}; use /diff worker instead")
+    })?;
+    let tree = merged_tree(&merged).ok_or("Git returned no adjusted tree")?;
+    let tree = oid(repo.path(), &format!("{tree}^{{tree}}"))?;
+    Ok(Rebased { repo, tree })
+}
+
+pub(super) struct Prepared(Pinned);
+
+impl Prepared {
+    pub(super) fn publish(self) -> Result<Pinned, String> {
+        self.0.recheck()?;
+        Ok(self.0)
+    }
+}
+
 pub(super) fn capture(store: &Path, cwd: &Path, worker: &WorkerId) -> Result<Pinned, String> {
+    prepare(store, cwd, worker)?.publish()
+}
+
+pub(super) fn prepare(store: &Path, cwd: &Path, worker: &WorkerId) -> Result<Prepared, String> {
     let (spawn, record) = spawn(store, worker)?;
     if record.ticket().is_none() {
         return Err("The worker has no ticket".into());
@@ -165,9 +218,19 @@ pub(super) fn capture(store: &Path, cwd: &Path, worker: &WorkerId) -> Result<Pin
     let after = oid(side, &format!("{to}^{{commit}}"))?;
     let from_base = parse_snapshot_base(&git_text(side, &["cat-file", "commit", &before])?);
     let to_base = parse_snapshot_base(&git_text(side, &["cat-file", "commit", &after])?);
-    if diff_base(from_base.as_ref(), to_base.as_ref()) != DiffBase::Direct {
-        return Err("Tour snapshots have moved or unknown bases; use /diff worker instead".into());
-    }
+    let rebased = match diff_base(from_base.as_ref(), to_base.as_ref()) {
+        DiffBase::Direct => None,
+        DiffBase::Rebase { old, new } => {
+            Some(rebase(side, cwd, &merge_tree_args(&old, &new, &before))?)
+        }
+        DiffBase::Unknown => {
+            return Err("Tour snapshots have unknown bases; use /diff worker instead".into())
+        }
+    };
+    let (objects, before) = match &rebased {
+        Some(rebased) => (rebased.repo.path(), rebased.tree.clone()),
+        None => (side, before),
+    };
     let base = to_base.ok_or_else(|| "The ending snapshot has no recorded HEAD".to_owned())?;
     let tree = oid(side, &format!("{after}^{{tree}}"))?;
     let head_tree = output(
@@ -190,7 +253,7 @@ pub(super) fn capture(store: &Path, cwd: &Path, worker: &WorkerId) -> Result<Pin
         let turn = to.rsplit('/').next().unwrap_or(&to);
         format!("{after} (uncommitted at {turn}, based on {})", base.head)
     };
-    let (files, skips) = changed_files(side, &before, &after)?;
+    let (files, skips) = changed_files(objects, &before, &after)?;
     if files.is_empty() {
         let mut messages = skips;
         messages.push("The worker snapshots contain no safe text changes".into());
@@ -204,7 +267,7 @@ pub(super) fn capture(store: &Path, cwd: &Path, worker: &WorkerId) -> Result<Pin
         brief: BriefNotice::Missing,
     };
     budget(&evidence, &skips)?;
-    let result = Pinned {
+    Ok(Prepared(Pinned {
         evidence,
         store: store.to_path_buf(),
         cwd: cwd.to_path_buf(),
@@ -214,9 +277,7 @@ pub(super) fn capture(store: &Path, cwd: &Path, worker: &WorkerId) -> Result<Pin
         side: side.to_path_buf(),
         revision,
         skips,
-    };
-    result.recheck()?;
-    Ok(result)
+    }))
 }
 
 impl Pinned {
