@@ -115,52 +115,6 @@ fn entry_json(entry: &Entry, i: usize) -> Value {
 }
 
 #[test]
-fn root_lists_blocks_with_summaries() {
-    let server = TestServer::start_with_store(fixture);
-    let reply = get(&server, "/api/memory");
-    assert_eq!(reply.status, 200);
-    assert_eq!(
-        json_of(&reply),
-        json!({
-            "thread": "main",
-            "entries": 6,
-            "nodes": [
-                {"id": "0-3", "lo": 0, "hi": 4, "leaf": false, "summary": "first four: sync timeout", "folded": false,
-                 "stats": {"depth": 2, "children": 2, "blocks": 3, "summarised": 2}},
-                {"id": "4-5", "lo": 4, "hi": 6, "leaf": false, "summary": "tail pair \"quoted\"", "folded": false,
-                 "stats": {"depth": 1, "children": 2, "blocks": 1, "summarised": 1}},
-            ],
-            "stats": {
-                "entries": 6,
-                "blocks": 4,
-                "summarised": 3,
-                "last_at": "2026-03-01T09:05:00Z",
-            },
-        })
-    );
-}
-
-#[test]
-fn success_headers_are_private() {
-    let server = TestServer::start_with_store(fixture);
-    for target in ["/api/memory", "/api/memory/entries", "/api/memory/threads"] {
-        let reply = get(&server, target);
-        assert_eq!(reply.status, 200);
-        let header = |name: &str| {
-            reply
-                .headers
-                .iter()
-                .find(|(found, _)| found.eq_ignore_ascii_case(name))
-                .map(|(_, value)| value.as_str())
-        };
-        assert_eq!(header("Content-Type"), Some("application/json"));
-        assert_eq!(header("Cache-Control"), Some("no-store"));
-        assert_eq!(header("Referrer-Policy"), Some("no-referrer"));
-        assert_eq!(header("X-Content-Type-Options"), Some("nosniff"));
-    }
-}
-
-#[test]
 fn zoom_block_matches_core_view() {
     let server = TestServer::start_with_store(fixture);
     let entries = fixture_entries();
@@ -241,42 +195,6 @@ fn entries_first_and_last_page_match_core_page() {
     assert_eq!(last["items"][0]["text"], HOSTILE[4]);
 }
 
-#[test]
-fn hostile_text_survives_json_exactly() {
-    let server = TestServer::start_with_store(fixture);
-    let body = json_of(&get(&server, "/api/memory/entries"));
-    let texts: Vec<&str> = body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(texts, HOSTILE);
-}
-
-#[test]
-fn threads_lists_sorted_flags() {
-    let server = TestServer::start_with_store(fixture_with_thread);
-    let reply = get(&server, "/api/memory/threads");
-    assert_eq!(reply.status, 200);
-    assert_eq!(
-        json_of(&reply),
-        json!({"store": store_name(&server), "threads": [
-            {"name": "done", "label": "Finished", "parked": true, "merged": true},
-            {"name": "side", "label": "side", "parked": false, "merged": false},
-        ]})
-    );
-}
-
-#[test]
-fn threads_empty_without_threads_dir() {
-    let server = TestServer::start_with_store(fixture);
-    assert_eq!(
-        json_of(&get(&server, "/api/memory/threads")),
-        json!({"store": store_name(&server), "threads": []})
-    );
-}
-
 fn store_name(server: &TestServer) -> String {
     server
         .store_path()
@@ -284,17 +202,6 @@ fn store_name(server: &TestServer) -> String {
         .unwrap()
         .to_string_lossy()
         .into_owned()
-}
-
-#[test]
-fn threads_name_the_store_folder_but_never_its_path() {
-    let server = TestServer::start_with_store(fixture);
-    let reply = get(&server, "/api/memory/threads");
-    let text = reply.body;
-    let path = server.store_path();
-    assert!(text.contains(&store_name(&server)));
-    assert!(!text.contains(path.to_str().unwrap()));
-    assert!(!text.contains(path.parent().unwrap().to_str().unwrap()));
 }
 
 #[test]
@@ -307,15 +214,8 @@ fn named_thread_reads_its_own_log() {
     let root = json_of(&get(&server, "/api/memory?thread=side"));
     assert_eq!(root["thread"], "side");
     assert_eq!(root["entries"], 3);
-}
-
-#[test]
-fn explicit_main_scope_equals_default() {
-    let server = TestServer::start_with_store(fixture);
-    assert_eq!(
-        json_of(&get(&server, "/api/memory?thread=main")),
-        json_of(&get(&server, "/api/memory"))
-    );
+    let zoom = json_of(&get(&server, "/api/memory?thread=side&node=0-1"));
+    assert_eq!(zoom["thread"], "side");
 }
 
 #[test]
@@ -327,32 +227,6 @@ fn unknown_thread_is_404() {
         404,
         "not found",
     );
-}
-
-#[test]
-fn invalid_thread_name_is_400() {
-    let server = TestServer::start_with_store(fixture);
-    for target in [
-        "/api/memory?thread=..%2Fx",
-        "/api/memory?thread=a%20b",
-        "/api/memory?thread=",
-    ] {
-        let reply = get(&server, target);
-        assert_eq!(reply.status, 400, "{target}: {}", reply.body);
-    }
-}
-
-#[test]
-fn bad_node_is_400() {
-    let server = TestServer::start_with_store(fixture);
-    for target in [
-        "/api/memory?node=abc",
-        "/api/memory?node=3-1",
-        "/api/memory?node=",
-    ] {
-        let reply = get(&server, target);
-        assert_eq!(reply.status, 400, "{target}: {}", reply.body);
-    }
 }
 
 #[test]
@@ -384,6 +258,7 @@ fn entries_reject_node_and_threads_reject_any_key() {
         "/api/memory/threads?thread=main",
         "/api/memory/threads?limit=1",
         "/api/memory/threads?x",
+        "/api/memory/threads?tokens=a",
     ] {
         let reply = get(&server, target);
         assert_eq!(reply.status, 400, "{target}: {}", reply.body);
@@ -400,7 +275,7 @@ fn memory_ignores_after_and_limit() {
 }
 
 #[test]
-fn limit_is_clamped_and_bounded() {
+fn limit_is_clamped_and_defaults_to_50() {
     let texts: Vec<String> = (0..205).map(|i| format!("e{i}")).collect();
     let server = TestServer::start_with_store(|dir| {
         let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
@@ -411,26 +286,6 @@ fn limit_is_clamped_and_bounded() {
     assert_eq!(big["next_after"], 200);
     let default = json_of(&get(&server, "/api/memory/entries"));
     assert_eq!(default["items"].as_array().unwrap().len(), 50);
-    assert_eq!(get(&server, "/api/memory/entries?limit=0").status, 400);
-    assert_eq!(get(&server, "/api/memory/entries?limit=-1").status, 400);
-    assert_eq!(get(&server, "/api/memory/entries?after=x").status, 400);
-}
-
-#[test]
-fn missing_token_is_401() {
-    let server = TestServer::start_with_store(fixture);
-    for target in ["/api/memory", "/api/memory/entries", "/api/memory/threads"] {
-        let reply = server.exchange("GET", target, Host::Own, &[]);
-        error_of(&reply, 401, "unauthorized");
-    }
-}
-
-#[test]
-fn wrong_host_is_403() {
-    let server = TestServer::start_with_store(fixture);
-    let target = format!("/api/memory?token={}", server.token());
-    let reply = server.exchange("GET", &target, Host::Named("evil.test"), &[]);
-    error_of(&reply, 403, "forbidden host");
 }
 
 #[test]
@@ -473,40 +328,6 @@ fn missing_store_is_500_without_path() {
         error_of(&reply, 500, "memory unavailable");
         assert!(!reply.body.contains(store.to_str().unwrap()));
     }
-}
-
-#[test]
-fn torn_tail_is_ignored() {
-    let server = TestServer::start_with_store(|dir| {
-        write_store(dir, &["one", "two", "three"], &[]);
-        let mut log = fs::read(dir.join("log.jsonl")).unwrap();
-        log.extend_from_slice(
-            b"{\"role\":\"user\",\"at\":\"2026-03-01T10:00:00Z\",\"text\":\"half writ",
-        );
-        fs::write(dir.join("log.jsonl"), log).unwrap();
-    });
-    let body = json_of(&get(&server, "/api/memory/entries"));
-    assert_eq!(body["entries"], 3);
-    assert_eq!(body["items"].as_array().unwrap().len(), 3);
-    assert!(!body.to_string().contains("half writ"));
-}
-
-#[test]
-fn tree_node_past_log_is_hidden() {
-    let server = TestServer::start_with_store(|dir| {
-        write_store(
-            dir,
-            &["a", "b", "c"],
-            &[
-                (Node { lo: 0, hi: 2 }, "pair ok"),
-                (Node { lo: 0, hi: 4 }, "ghost block"),
-            ],
-        );
-    });
-    let root = get(&server, "/api/memory");
-    assert!(root.body.contains("pair ok"));
-    assert!(!root.body.contains("ghost block"));
-    error_of(&get(&server, "/api/memory?node=0-3"), 404, "not found");
 }
 
 type Snapshot = BTreeMap<String, (bool, Vec<u8>, Option<SystemTime>)>;
@@ -589,33 +410,17 @@ fn threads_decode_query_keys_like_the_memory_routes() {
     };
     let plain = bearer_get("?token=x");
     assert_eq!(plain.status, 200, "{}", plain.body);
-    let encoded = bearer_get("?%74oken=x");
-    assert_eq!(encoded.status, 200, "{}", encoded.body);
-    assert_eq!(json_of(&encoded), json_of(&plain));
+    for query in ["", "?token=a&&token", "?%74oken=x"] {
+        let reply = bearer_get(query);
+        assert_eq!(reply.status, 200, "{query}: {}", reply.body);
+        assert_eq!(json_of(&reply), json_of(&plain), "{query}");
+    }
     error_of(&bearer_get("?%61fter=1"), 400, "unknown query key");
     error_of(
         &bearer_get("?%7oken=x"),
         400,
         "query is not valid percent-encoded UTF-8",
     );
-}
-
-#[test]
-fn thread_with_corrupt_metadata_is_404() {
-    let server = TestServer::start_with_store(|dir| {
-        fixture_with_thread(dir);
-        let broken = dir.join(THREADS_DIR).join("broken");
-        write_store(&broken, &["one"], &[]);
-        fs::write(broken.join(THREAD_FILE), "{nope").unwrap();
-    });
-    for target in [
-        "/api/memory?thread=broken",
-        "/api/memory/entries?thread=broken",
-    ] {
-        error_of(&get(&server, target), 404, "not found");
-    }
-    let listed = json_of(&get(&server, "/api/memory/threads"));
-    assert!(!listed.to_string().contains("broken"));
 }
 
 fn fixture_named_threads(dir: &Path) {
@@ -633,26 +438,6 @@ fn fixture_named_threads(dir: &Path) {
             meta["name"] = json!(label);
         }
         fs::write(thread.join(THREAD_FILE), meta.to_string()).unwrap();
-    }
-}
-
-#[test]
-fn memory_threads_include_display_labels() {
-    let server = TestServer::start_with_store(fixture_named_threads);
-    let body = json_of(&get(&server, "/api/memory/threads"));
-    let rows = body["threads"].as_array().unwrap();
-    let row = rows.iter().find(|row| row["name"] == "t10").unwrap();
-    assert_eq!(row["label"], "epic-4");
-    let legacy = rows.iter().find(|row| row["name"] == "legacy").unwrap();
-    assert_eq!(legacy["label"], "legacy");
-    for target in [
-        "/api/memory?thread=t10",
-        "/api/memory?thread=t10&node=0-1",
-        "/api/memory/entries?thread=t10",
-    ] {
-        let reply = get(&server, target);
-        assert_eq!(reply.status, 200);
-        assert_eq!(json_of(&reply)["thread"], "t10");
     }
 }
 

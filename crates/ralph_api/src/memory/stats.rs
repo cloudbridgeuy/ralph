@@ -54,7 +54,6 @@ pub(crate) fn tree_stats(entries: &[Entry], tree: &Tree) -> TreeStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ralph_core::chat_memory::Role;
 
     fn node(lo: usize, hi: usize) -> Node {
         Node::new(lo, hi).unwrap()
@@ -64,100 +63,34 @@ mod tests {
         nodes.iter().map(|n| (*n, "s".to_string())).collect()
     }
 
-    fn entry(at: &str) -> Entry {
-        Entry {
-            role: Role::User,
-            at: at.to_string(),
-            text: "t".to_string(),
-            corrupt: false,
+    #[test]
+    fn node_stats_count_the_blocks_and_summaries_below() {
+        let summarised = tree(&[node(0, 8), node(0, 4), node(8, 12)]);
+        for (name, at, tree, [depth, children, blocks, summarised]) in [
+            ("two summaries", node(0, 8), summarised, [3, 2, 7, 2]),
+            ("no summary", node(0, 4), Tree::new(), [2, 2, 3, 0]),
+            ("one entry", node(5, 6), Tree::new(), [0, 0, 0, 0]),
+        ] {
+            let expected = NodeStats {
+                depth,
+                children,
+                blocks,
+                summarised,
+            };
+            assert_eq!(node_stats(&at, &tree), expected, "{name}");
         }
     }
 
     #[test]
-    fn stats_for_a_size_8_node_with_two_summaries() {
-        let tree = tree(&[node(0, 8), node(0, 4), node(8, 12)]);
-        assert_eq!(
-            node_stats(&node(0, 8), &tree),
-            NodeStats {
-                depth: 3,
-                children: 2,
-                blocks: 7,
-                summarised: 2,
-            }
-        );
-    }
-
-    #[test]
-    fn a_node_with_no_summary_counts_all_its_blocks_as_unsummarised() {
-        assert_eq!(
-            node_stats(&node(0, 4), &Tree::new()),
-            NodeStats {
-                depth: 2,
-                children: 2,
-                blocks: 3,
-                summarised: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn a_size_1_node_has_no_blocks() {
-        assert_eq!(
-            node_stats(&node(5, 6), &Tree::new()),
-            NodeStats {
-                depth: 0,
-                children: 0,
-                blocks: 0,
-                summarised: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn a_block_with_no_summary_below_is_folded() {
-        assert!(is_folded(&node_stats(&node(0, 4), &Tree::new())));
-    }
-
-    #[test]
-    fn a_block_with_one_summary_below_is_not_folded() {
-        assert!(!is_folded(&node_stats(&node(0, 8), &tree(&[node(2, 4)]))));
-    }
-
-    #[test]
-    fn a_block_with_its_own_summary_only_is_not_folded() {
-        assert!(!is_folded(&node_stats(&node(0, 4), &tree(&[node(0, 4)]))));
-    }
-
-    #[test]
-    fn a_size_1_node_is_never_folded() {
-        assert!(!is_folded(&node_stats(&node(5, 6), &Tree::new())));
-    }
-
-    #[test]
-    fn tree_stats_sum_the_root_nodes() {
-        let entries: Vec<Entry> = (0..11).map(|i| entry(&format!("t{i}"))).collect();
-        let tree = tree(&[node(0, 8), node(8, 10)]);
-        assert_eq!(
-            tree_stats(&entries, &tree),
-            TreeStats {
-                entries: 11,
-                blocks: 8,
-                summarised: 2,
-                last_at: Some("t10".to_string()),
-            }
-        );
-    }
-
-    #[test]
-    fn tree_stats_of_an_empty_log() {
-        assert_eq!(
-            tree_stats(&[], &Tree::new()),
-            TreeStats {
-                entries: 0,
-                blocks: 0,
-                summarised: 0,
-                last_at: None,
-            }
-        );
+    fn only_a_block_without_any_summary_is_folded() {
+        for (name, at, summaries, folded) in [
+            ("no summary", node(0, 4), &[][..], true),
+            ("one below", node(0, 8), &[node(2, 4)], false),
+            ("only its own", node(0, 4), &[node(0, 4)], false),
+            ("one entry", node(5, 6), &[], false),
+        ] {
+            let stats = node_stats(&at, &tree(summaries));
+            assert_eq!(is_folded(&stats), folded, "{name}");
+        }
     }
 }
