@@ -247,4 +247,9 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn cookie_name_carries_the_port() {
+        assert_eq!(cookie_name(8080), "ralph_token_8080");
+    }
 }

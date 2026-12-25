@@ -144,6 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn candidates_probe_path_first() {
+        assert_eq!(
+            tailscale_candidates(),
+            [
+                "tailscale",
+                "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+            ]
+        );
+    }
+
+    #[test]
     fn ip_takes_the_first_usable_v4_line() {
         for (stdout, last) in [
             ("fd7a:115c::1\n100.64.0.5\n100.64.0.6\n", 5),
