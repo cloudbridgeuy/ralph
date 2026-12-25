@@ -81,18 +81,24 @@ impl Writer {
     pub(crate) fn write(self, prompt: &str) -> (Result<String, TourError>, String) {
         let cancel = CancelToken::default();
         let _armed = crate::signal::arm(&cancel);
-        self.write_until(prompt, &cancel)
+        let (reply, cost) = self.write_until(prompt, &cancel, text::invoke_tour_text);
+        if cancel.is_cancelled() {
+            (Err(TourError::Cancelled), cost)
+        } else {
+            (reply, cost)
+        }
     }
 
     pub(crate) fn write_until(
         self,
         prompt: &str,
         cancel: &CancelToken,
+        invoke: impl FnOnce(&TextCommand, &str, &CancelToken) -> TextAttempt,
     ) -> (Result<String, TourError>, String) {
         let ledger = self.ledger.clone();
         let (reply, cost) = self.write_with(
             prompt,
-            |command, input| text::invoke_tour_text(command, input, cancel),
+            |command, input| invoke(command, input, cancel),
             |rows| {
                 ralph_server::warn::warn_if_err(
                     ralph_server::ledger::record_all(&ledger, rows),
@@ -100,11 +106,7 @@ impl Writer {
                 );
             },
         );
-        if cancel.is_cancelled() {
-            (Err(TourError::Cancelled), cost)
-        } else {
-            (reply.map_err(TourError::Failed), cost)
-        }
+        (reply.map_err(TourError::Failed), cost)
     }
 
     pub(crate) fn write_with(
@@ -534,6 +536,23 @@ mod tests {
             }
             assert!(!cost.contains("$0"), "{cost}");
         }
+    }
+
+    #[test]
+    fn a_cancel_leaves_a_finished_reply_for_the_caller_to_judge() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = tour_config(&format!(
+            "[tour]\nharness = 'claude'\nmodel = '{TOUR_MODEL}'\n[usage]\nledger = '{}'",
+            dir.path().join("ledger.jsonl").display()
+        ));
+        let writer = TourWriter::from_config(&config, &tour_worker()).unwrap();
+        let cancel = ralph_core::cancel::CancelToken::default();
+        let (reply, cost) = writer.write_until("prompt", &cancel, |_, _, cancel| {
+            cancel.cancel();
+            tour_native_attempt("claude", false)
+        });
+        assert_eq!(reply.unwrap().trim(), "raw story");
+        assert!(cost.contains("100 in"), "{cost}");
     }
 
     #[test]
