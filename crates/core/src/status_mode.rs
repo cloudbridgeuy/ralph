@@ -39,7 +39,7 @@ pub fn mode(status: &Status) -> Mode {
     }
 }
 
-pub fn merging(mut segments: Vec<Segment>, seconds: u64) -> Vec<Segment> {
+pub fn busy(mut segments: Vec<Segment>, seconds: u64) -> Vec<Segment> {
     for segment in &mut segments {
         if matches!(segment.kind, Kind::Mode(_)) {
             segment.kind = Kind::Mode(Mode::Work);

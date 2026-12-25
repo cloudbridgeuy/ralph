@@ -38,7 +38,7 @@ fn unhinted_question() -> (super::Shell, std::sync::mpsc::Receiver<super::Outbou
         turn_on: None,
         steered: false,
         watching: false,
-        merging: None,
+        busy: None,
         queue: Queue::default(),
         returns: Returns::default(),
         return_gate: Default::default(),

@@ -145,7 +145,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 
 ### `/tour`
 
-- `/tour worker <id>`: write and play a checked code tour of the worker snapshots in Neovim 0.12 or newer inside Rex; one configured writer call may cost money, with writer, model and known usage shown in chat; missing or unsafe plan continues with a notice; tests are unknown without verified logs; queues separately until idle; direct local bases only, unavailable over --connect; use /diff worker <id> if unavailable
+- `/tour worker <id>`: write and play a checked code tour of the worker snapshots in Neovim 0.12 or newer inside Rex; one configured writer call may cost money, with writer, model and known usage shown in chat; missing or unsafe plan continues with a notice; tests are unknown without verified logs; queues separately until idle; refuses snapshots with an unknown base; over --connect, serve writes the tour and your machine plays it; use /diff worker <id> if unavailable
 
 ### `/workers`
 

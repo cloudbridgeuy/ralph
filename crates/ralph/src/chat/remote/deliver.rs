@@ -10,7 +10,7 @@ use crate::chat::tour::writer::waiting_line;
 use crate::chat::tour::{self, charged, closing_line, TourError};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_pane::Event;
+use ralph_core::chat_pane::{BusyText, Event};
 use ralph_core::chat_runs::Lands;
 use ralph_core::program_resume::Departure;
 use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
@@ -157,6 +157,29 @@ fn read_tour(remote: &RemoteSession, cancel: &CancelToken) -> Result<TourEnd, Bo
     }
 }
 
+fn request_tour<P>(
+    remote: &RemoteSession,
+    worker: &WorkerId,
+    cancel: &CancelToken,
+    ready: impl FnOnce() -> Result<P, String>,
+) -> Result<(P, TourEnd), TourError> {
+    let link = remote.typing.link.as_ref();
+    let _sign = link.map(|panel| panel.show_busy(BusyText::writing_tour()));
+    let player = ready()?;
+    let request = ClientMsg::Tour {
+        thread: remote.attached.borrow().clone(),
+        worker: worker.clone(),
+    };
+    if remote.write(&request).is_err() {
+        lock(&remote.stream).mark_dead();
+        return Err(TourError::Failed(
+            "the connection to ralph serve ended before the request was sent.".into(),
+        ));
+    }
+    let end = read_tour(remote, cancel).unwrap_or(TourEnd::Lost);
+    Ok((player, end))
+}
+
 pub(super) fn tour_with<P>(
     remote: &RemoteSession,
     worker: &WorkerId,
@@ -168,21 +191,11 @@ pub(super) fn tour_with<P>(
         remote.printer.line(&closing_line(&error, worker));
         Ok(Flow::Continue)
     };
-    let player = match ready() {
-        Ok(player) => player,
-        Err(message) => return fail(TourError::Failed(message)),
+    let (player, end) = match request_tour(remote, worker, cancel, ready) {
+        Ok(answered) => answered,
+        Err(error) => return fail(error),
     };
-    let request = ClientMsg::Tour {
-        thread: remote.attached.borrow().clone(),
-        worker: worker.clone(),
-    };
-    if remote.write(&request).is_err() {
-        lock(&remote.stream).mark_dead();
-        return fail(TourError::Failed(
-            "the connection to ralph serve ended before the request was sent.".into(),
-        ));
-    }
-    match read_tour(remote, cancel).unwrap_or(TourEnd::Lost) {
+    match end {
         TourEnd::Exit => Ok(Flow::Exit),
         TourEnd::Lost => {
             lock(&remote.stream).mark_dead();

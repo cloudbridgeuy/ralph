@@ -188,7 +188,7 @@ fn tour_git(repo: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {:?}", output.stderr);
 }
 
-fn tour_story() -> Value {
+pub(super) fn tour_story() -> Value {
     let card = |title: &str| {
         json!({
             "title": title, "passage": "The release thread needed the new text.",
@@ -207,7 +207,7 @@ fn tour_story() -> Value {
     })
 }
 
-fn tour_fixture(harness: &str, reply: &str) -> Fixture {
+pub(super) fn tour_fixture(harness: &str, reply: &str) -> Fixture {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path().canonicalize().expect("root");
     let config = format!(
@@ -315,22 +315,26 @@ impl TourCaller {
     }
 }
 
-fn writer_calls(fixture: &Fixture) -> usize {
+pub(super) fn writer_calls(fixture: &Fixture) -> usize {
     fixture.read("writer.log").lines().count()
 }
 
-fn held_writer() -> (Fixture, TourCaller, Vec<i32>) {
-    let fixture = tour_fixture("claude", &tour_story().to_string());
-    fs::write(fixture.root().join("writer.hold"), "").expect("hold");
-    let caller = TourCaller::request(&fixture);
-    let pids = fixture.wait_for("the held writer", |f| {
+pub(super) fn held_writer_pids(fixture: &Fixture) -> Vec<i32> {
+    fixture.wait_for("the held writer", |f| {
         let pids: Vec<i32> = f
             .read("writer.pids")
             .split_whitespace()
             .filter_map(|pid| pid.parse().ok())
             .collect();
         (pids.len() == 2).then_some(pids)
-    });
+    })
+}
+
+fn held_writer() -> (Fixture, TourCaller, Vec<i32>) {
+    let fixture = tour_fixture("claude", &tour_story().to_string());
+    fs::write(fixture.root().join("writer.hold"), "").expect("hold");
+    let caller = TourCaller::request(&fixture);
+    let pids = held_writer_pids(&fixture);
     (fixture, caller, pids)
 }
 

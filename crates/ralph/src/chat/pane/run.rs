@@ -19,9 +19,9 @@ use ralph_core::cancel::CancelToken;
 use ralph_core::chat_draft::{editor_prefill, Draft};
 use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo};
 use ralph_core::chat_pane::{
-    mid_turn, pane_action, reply_choice_key, reply_step, step, Activity, Effect, Event, MidTurn,
-    Pane, PaneAction, PaneInput, PaneKey, Recall, ReplyEffect, ReplyEvent, ReplyFocus, ReplyPhase,
-    Resume, Size, ToastLine,
+    mid_turn, pane_action, reply_choice_key, reply_step, step, Activity, BusyText, Effect, Event,
+    MidTurn, Pane, PaneAction, PaneInput, PaneKey, Recall, ReplyEffect, ReplyEvent, ReplyFocus,
+    ReplyPhase, Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{priority_footer, route_input, EmptySubmit, Route, Status};
@@ -82,7 +82,7 @@ struct Shell {
     turn_on: Option<ThreadRef>,
     steered: bool,
     watching: bool,
-    merging: Option<(String, Instant)>,
+    busy: Option<(BusyText, Instant)>,
     queue: Queue,
     returns: Returns,
     return_gate: Arc<std::sync::Mutex<()>>,
@@ -119,7 +119,7 @@ pub(in crate::chat) fn open(
         turn_on: None,
         steered: false,
         watching: false,
-        merging: None,
+        busy: None,
         queue: Queue::default(),
         returns: Returns::default(),
         return_gate: Arc::clone(&return_gate),
@@ -325,7 +325,7 @@ impl Shell {
                 let _ = reply.send(Handback { queue, steered });
             }
             Inbound::Watching(watching) => self.watching = watching,
-            Inbound::Merging(text) => self.merging = text.map(|text| (text, Instant::now())),
+            Inbound::Busy(text) => self.busy = text.map(|text| (text, Instant::now())),
         }
     }
 
@@ -403,12 +403,12 @@ impl Shell {
         }
         let columns = self.pane.size.columns;
         let bar = (self.setup.facts)();
-        let (running, mut footer) = match &self.merging {
+        let (running, mut footer) = match &self.busy {
             Some((text, started)) => (
-                Some(Running::Merging {
+                Some(Running::Busy {
                     seconds: started.elapsed().as_secs(),
                 }),
-                priority_footer(text, usize::from(columns), self.input.mode()),
+                priority_footer(text.as_str(), usize::from(columns), self.input.mode()),
             ),
             None => {
                 let running = (self.turn_runs() || self.watching).then_some(Running::Turn {
@@ -442,7 +442,7 @@ impl Shell {
                 _ => "Question".into(),
             };
         }
-        if self.merging.is_none()
+        if self.busy.is_none()
             && matches!(self.pane.activity, Activity::Idle)
             && self.returns.editing.is_some()
         {

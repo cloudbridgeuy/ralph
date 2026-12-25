@@ -968,3 +968,18 @@ fn switch_help_distinguishes_local_and_connected_workers() {
         "{row}"
     );
 }
+
+#[test]
+fn tour_help_says_it_works_over_connect() {
+    let text = help_topic(Some("tour")).unwrap();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(!text.contains("unavailable over --connect"), "{text}");
+    assert!(!text.contains("direct local bases only"), "{text}");
+    for term in [
+        "refuses snapshots with an unknown base",
+        "over --connect, serve writes the tour and your machine plays it",
+        "use /diff worker <id> if unavailable",
+    ] {
+        assert!(text.contains(term), "missing {term}: {text}");
+    }
+}

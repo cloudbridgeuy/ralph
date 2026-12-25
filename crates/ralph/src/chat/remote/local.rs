@@ -485,6 +485,8 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
 
 #[cfg(test)]
 mod tests {
+    mod tour_sign;
+
     use super::super::deliver::tour_with;
     use super::super::handle;
     use super::super::printer::Printer;

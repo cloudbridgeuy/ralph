@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "prompt_pane/merge.rs"]
 mod merge;
+#[path = "prompt_pane/tour.rs"]
+mod tour;
 
 const CTRL_C: &str = "\x03";
 const CTRL_D: &str = "\x04";
