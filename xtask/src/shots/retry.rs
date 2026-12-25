@@ -1,11 +1,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
-    Exited,
-    TimedOut,
-    BadHello,
-    ConnectionLost,
-    SessionFailed,
-    NavigateFailed,
+    Transient,
     Fatal,
 }
 
@@ -29,19 +24,10 @@ mod tests {
 
     #[test]
     fn every_transient_failure_retries_until_the_last_attempt() {
-        for kind in [
-            FailureKind::Exited,
-            FailureKind::TimedOut,
-            FailureKind::BadHello,
-            FailureKind::ConnectionLost,
-            FailureKind::SessionFailed,
-            FailureKind::NavigateFailed,
-        ] {
-            assert_eq!(retry_decision(kind, 1, 3), Retry::Again, "{kind:?}");
-            assert_eq!(retry_decision(kind, 2, 3), Retry::Again, "{kind:?}");
-            assert_eq!(retry_decision(kind, 3, 3), Retry::GiveUp, "{kind:?}");
-            assert_eq!(retry_decision(kind, 4, 3), Retry::GiveUp, "{kind:?}");
-        }
+        assert_eq!(retry_decision(FailureKind::Transient, 1, 3), Retry::Again);
+        assert_eq!(retry_decision(FailureKind::Transient, 2, 3), Retry::Again);
+        assert_eq!(retry_decision(FailureKind::Transient, 3, 3), Retry::GiveUp);
+        assert_eq!(retry_decision(FailureKind::Transient, 4, 3), Retry::GiveUp);
     }
 
     #[test]
@@ -51,6 +37,6 @@ mod tests {
 
     #[test]
     fn a_single_attempt_budget_never_retries() {
-        assert_eq!(retry_decision(FailureKind::Exited, 1, 1), Retry::GiveUp);
+        assert_eq!(retry_decision(FailureKind::Transient, 1, 1), Retry::GiveUp);
     }
 }

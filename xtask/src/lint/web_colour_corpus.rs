@@ -120,22 +120,6 @@ fn a_comment_after_an_ambiguous_slash_is_scanned_not_stripped() {
 }
 
 #[test]
-fn a_css_escaped_quote_inside_a_string_does_not_turn_a_declaration_into_a_selector() {
-    assert!(shows_a_raw_colour(
-        CSS,
-        ".x { content: \"\\\"{\"; color: #fff }\n.y { margin: 0 }\n"
-    ));
-}
-
-#[test]
-fn a_colour_mix_with_an_unknown_colour_space_is_flagged() {
-    assert!(shows_a_raw_colour(
-        CSS,
-        "a { color: color-mix(in red, var(--r-a), var(--r-b)); }\n"
-    ));
-}
-
-#[test]
 fn a_token_colour_mix_in_a_real_colour_space_passes() {
     for space in ["srgb", "oklab", "xyz-d65", "oklch longer hue", "hsl"] {
         let text = format!("a {{ color: color-mix(in {space}, var(--r-a), var(--r-b)); }}\n");

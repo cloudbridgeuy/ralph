@@ -49,14 +49,9 @@ fn starts_url(out: &str, rest: &str) -> bool {
 }
 
 fn word_reading(code: &str) -> Slash {
-    let start = code
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| is_js_word_char(*c))
-        .last()
-        .map_or(code.len(), |(at, _)| at);
-    let word = &code[start..];
-    if code[..start].ends_with('.') {
+    let head = code.trim_end_matches(is_js_word_char);
+    let word = &code[head.len()..];
+    if head.ends_with('.') {
         Slash::Division
     } else if RESERVED_BEFORE_REGEX.contains(&word) {
         Slash::Regex
@@ -283,9 +278,7 @@ pub(super) fn strip_comments(text: &str, lang: Lang) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Terminator {
-    Semicolon,
     OpenBrace,
-    CloseBrace,
     End,
 }
 
@@ -332,9 +325,8 @@ pub(super) fn statements(text: &str) -> Vec<Statement<'_>> {
             (None, '"' | '\'') => quote = Some(c),
             (None, ';' | '{' | '}') => {
                 let terminator = match c {
-                    ';' => Terminator::Semicolon,
                     '{' => Terminator::OpenBrace,
-                    _ => Terminator::CloseBrace,
+                    _ => Terminator::End,
                 };
                 found.extend(statement_between(text, start, at, terminator));
                 start = at + 1;
@@ -387,8 +379,8 @@ mod tests {
             statement_parts("a {\n  color:\n    red;\n  margin: 0\n}\nb"),
             vec![
                 (1, "a", Terminator::OpenBrace),
-                (2, "color:\n    red", Terminator::Semicolon),
-                (4, "margin: 0", Terminator::CloseBrace),
+                (2, "color:\n    red", Terminator::End),
+                (4, "margin: 0", Terminator::End),
                 (6, "b", Terminator::End),
             ]
         );
@@ -401,7 +393,7 @@ mod tests {
             statement_parts("a::after { content: \"{;}\"; }"),
             vec![
                 (1, "a::after", Terminator::OpenBrace),
-                (1, "content: \"{;}\"", Terminator::Semicolon),
+                (1, "content: \"{;}\"", Terminator::End),
             ]
         );
     }
@@ -495,8 +487,8 @@ mod tests {
             statement_parts(".x { content: \"\\\"{\"; color: #fff }"),
             vec![
                 (1, ".x", Terminator::OpenBrace),
-                (1, "content: \"\\\"{\"", Terminator::Semicolon),
-                (1, "color: #fff", Terminator::CloseBrace),
+                (1, "content: \"\\\"{\"", Terminator::End),
+                (1, "color: #fff", Terminator::End),
             ]
         );
     }
@@ -533,10 +525,6 @@ mod tests {
             strip_comments("url(\u{3000}\"x", Lang::Css),
             "url(\u{3000}\"x"
         );
-        assert_eq!(
-            strip_comments("url(\u{3000}\"x", Lang::Css),
-            "url(\u{3000}\"x"
-        );
     }
 
     #[test]
@@ -545,7 +533,7 @@ mod tests {
             statement_parts("a { x: \"q;\nb: c; }"),
             vec![
                 (1, "a", Terminator::OpenBrace),
-                (1, "x: \"q;\nb: c", Terminator::Semicolon),
+                (1, "x: \"q;\nb: c", Terminator::End),
             ]
         );
     }

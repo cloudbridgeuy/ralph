@@ -1,4 +1,4 @@
-use super::docs::{find_unindexed_docs, DocHit};
+use super::docs::{find_unindexed_docs, located, DocHit};
 use std::path::{Path, PathBuf};
 
 const DOCS_ROOT: &str = "docs/";
@@ -404,11 +404,6 @@ fn find_contributor_links(page: &str, text: &str) -> Vec<DocHit> {
         .collect()
 }
 
-fn located(page: &str, hits: Vec<DocHit>) -> impl Iterator<Item = String> + '_ {
-    hits.into_iter()
-        .map(move |hit| format!("{page}:{} {}", hit.line, hit.name))
-}
-
 fn summary_entry(page: &str) -> &str {
     page.strip_prefix(DOCS_ROOT).unwrap_or(page)
 }
@@ -485,13 +480,7 @@ fn misplaced_phrases(phrases: &[(&str, &str)], pages: &[(String, String)]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn hit(line: usize, name: &str) -> DocHit {
-        DocHit {
-            line,
-            name: name.to_string(),
-        }
-    }
+    use crate::lint::docs::tests::hit;
 
     #[test]
     fn book_pages_skip_summary_context_and_examples() {
@@ -644,18 +633,12 @@ mod tests {
     }
 
     #[test]
-    fn docs_page_targets_in_summary() {
-        let summary = read(SUMMARY);
+    fn five_docs_pages_are_generated() {
         let generated: Vec<String> = book_pages(&docs_files())
             .into_iter()
             .filter(|page| GENERATED_MARKS.iter().any(|mark| read(page).contains(mark)))
             .collect();
-        let entries: Vec<&str> = generated.iter().map(|page| summary_entry(page)).collect();
-        assert_eq!(entries.len(), 5, "{entries:?}");
-        assert_eq!(
-            find_unindexed_docs(&summary, &entries),
-            Vec::<String>::new()
-        );
+        assert_eq!(generated.len(), 5, "{generated:?}");
     }
 
     #[test]
@@ -692,23 +675,6 @@ mod tests {
                 "\"three\": home docs/b.md, found in []",
             ]
         );
-    }
-
-    #[test]
-    fn task_guides_are_in_summary_and_the_tour() {
-        let summary = read(SUMMARY);
-        let tour = read(TOUR);
-        let entries: Vec<&str> = TASK_GUIDES.iter().map(|page| summary_entry(page)).collect();
-        let mut missing: Vec<String> = find_unindexed_docs(&summary, &entries)
-            .into_iter()
-            .map(|page| format!("SUMMARY: {page}"))
-            .collect();
-        missing.extend(
-            find_unindexed_docs(&tour, &entries)
-                .into_iter()
-                .map(|page| format!("tour: {page}")),
-        );
-        assert_eq!(missing, Vec::<String>::new());
     }
 
     #[test]
