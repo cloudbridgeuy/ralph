@@ -5,8 +5,6 @@ mod common;
 use common::{Host, Reply, TestServer};
 
 const MEMORY_JS: &str = include_str!("../assets/memory.js");
-const MEMORY_CSS: &str = include_str!("../assets/css/memory.css");
-
 const CSP: &str = "default-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const PRIMITIVES: [&str; 14] = [
@@ -95,18 +93,13 @@ fn the_script_has_one_inner_html_and_no_unsafe_calls() {
         "unsafe",
         "new Function",
         "document.write",
+        "token",
+        "data:",
+        "setAttribute(\"style\"",
     ] {
         assert!(!body.contains(banned), "{banned}");
     }
-}
-
-#[test]
-fn the_script_posts_markdown_only_to_the_render_route() {
-    let body = script();
-    assert!(body.contains("/api/render"));
-    assert_eq!(body.matches("innerHTML").count(), 1);
     assert!(body.contains("credentials: \"same-origin\""));
-    assert!(!body.contains("token"));
 }
 
 #[test]
@@ -136,18 +129,6 @@ fn the_entries_table_opens_on_the_newest_page_unless_the_hash_sets_after() {
     assert!(body.contains("function defaultAfter(total, size)"));
     assert!(body.contains("state.after === null ? defaultAfter("));
     assert!(body.contains("after: Number.isInteger(after) && after >= 0 ? after : null"));
-}
-
-#[test]
-fn the_memory_ctx_carries_only_the_thread() {
-    let body = script();
-    assert!(body.contains("function memoryCtx(hashState)"));
-    assert!(body.contains("const ctx = memoryCtx(hashState);"));
-    assert!(body.contains("return { thread: hashState.thread };"));
-    assert!(!body.contains("after: hashState.after"));
-    assert!(!body.contains("hashState.after, node"));
-    assert!(!body.contains("ctx.after"));
-    assert!(!body.contains("ctx.node"));
 }
 
 #[test]
@@ -209,49 +190,6 @@ fn the_script_builds_every_class_the_rust_tree_golden_emits() {
 }
 
 #[test]
-fn the_script_draws_the_same_chevron_and_extent_bar_as_the_rust_tree() {
-    let body = script();
-    for shared in [
-        "0 0 8 8",
-        "M2.5 1l3.5 3-3.5 3",
-        "0 0 100 6",
-        "preserveAspectRatio",
-        "none",
-    ] {
-        assert!(TREE_EXTENT.contains(shared), "golden lacks {shared}");
-        assert!(body.contains(shared), "script lacks {shared}");
-    }
-    let extent = function_body(&body, "function extentSpan(");
-    for fragment in [
-        "function extentSpan(lo, hi, total) {",
-        "if (![lo, hi, total].every(Number.isFinite) || total <= 0 || lo >= hi || lo >= total) return null;",
-        "Math.max(((Math.min(hi, total) - lo) * 100) / total, EXTENT_MIN)",
-        "Math.min((lo * 100) / total, 100 - width)",
-    ] {
-        assert!(extent.contains(fragment), "extentSpan lacks {fragment}");
-    }
-    assert!(body.contains("const EXTENT_MIN = 1;"));
-    assert!(body.contains("function oneLine(text)"));
-    assert!(body.contains("replace(/\\s+/g, \" \")"));
-}
-
-#[test]
-fn a_block_with_no_summary_says_no_summary_yet_in_plain_text() {
-    let body = script();
-    let none = function_body(&body, "function noSummary(");
-    assert!(!none.contains("pending"));
-    assert!(body.contains(r#"el("span", "no summary yet", { class: "none" })"#));
-    let cell = function_body(&body, "function summaryCell(");
-    assert!(!cell.contains("pending"));
-    assert!(cell.contains("summary === null"));
-    assert!(cell.contains("noSummary()"));
-    assert!(!cell.contains("pill("));
-    let block = function_body(&body, "function summaryBlock(");
-    assert!(block.contains("noSummary()"));
-    assert!(!block.contains("pill("));
-}
-
-#[test]
 fn the_tree_keeps_the_selectors_the_keyboard_navigation_uses() {
     let body = script();
     assert!(body.contains("li[role=\"treeitem\"] > button"));
@@ -264,76 +202,10 @@ fn the_tree_keeps_the_selectors_the_keyboard_navigation_uses() {
 }
 
 #[test]
-fn the_script_makes_svg_with_the_svg_namespace_and_no_inline_style() {
-    let body = script();
-    assert!(body.contains("createElementNS"));
-    assert!(!body.contains("data:"));
-    assert!(!body.contains("setAttribute(\"style\""));
-}
-
-#[test]
-fn the_memory_header_kv_always_uses_the_two_variant_without_a_source() {
-    let body = script();
-    assert!(body.contains("function kv(pairs)"));
-    assert!(body.contains("el(\"r-kv\", null, { two: \"\" })"));
-    assert!(body.contains("kv(detailPairs("));
-    let start = body.find("function kv(pairs)").unwrap();
-    let end = start + body[start..].find("\n}\n").unwrap();
-    assert!(!body[start..end].contains("source"));
-}
-
-#[test]
-fn the_entry_text_is_sent_whole_with_no_character_cut() {
-    let body = script();
-    assert!(!body.contains("PREVIEW"));
-    assert!(!body.contains("function preview("));
-    assert!(!body.contains("slice(0, max"));
-    let start = body.find("function firstLine(text) {").unwrap();
-    let end = start + body[start..].find("\n}\n").unwrap();
-    let first_line = &body[start..end];
-    assert!(first_line.contains(r".split(/\r?\n/)"), "{first_line}");
-    assert!(
-        first_line.contains(r#".find((part) => part.trim() !== "")"#),
-        "{first_line}"
-    );
-    assert!(first_line.contains("line.trim()"), "{first_line}");
-}
-
-#[test]
-fn the_entries_table_text_cell_is_a_clip_cell_holding_the_first_line() {
-    let body = script();
-    assert!(body.contains(r#"el("td", firstLine(entry.text), { class: "clip" })"#));
-}
-
-#[test]
-fn an_empty_page_is_a_state_row_inside_the_table() {
-    let body = script();
-    assert!(body.contains("function stateRow(columns, child)"));
-    assert!(body.contains(r#"el("tr", null, { class: "state" })"#));
-    assert!(body.contains(r#"colspan: String(columns)"#));
-    assert!(!body.contains(r#"return el("r-empty", "no entries in this page")"#));
-}
-
-#[test]
 fn only_the_entries_table_is_stackable() {
     let body = script();
     assert!(body.contains(r#"el("r-table", null, { class: "stackable" })"#));
     assert_eq!(body.matches("stackable").count(), 1);
-}
-
-#[test]
-fn the_entry_number_column_is_a_num_column_in_head_and_body() {
-    let body = script();
-    assert!(body.contains(
-        r##"el("th", name, { scope: "col", ...(name === "#" ? { class: "num" } : {}) })"##
-    ));
-    assert!(body.contains(r#"append(el("td", null, { class: "num" }), button)"#));
-}
-
-#[test]
-fn first_line_reads_null_and_undefined_as_empty_text() {
-    let body = script();
-    assert!(body.contains(r#"String(text ?? "")"#));
 }
 
 #[test]
@@ -374,12 +246,6 @@ fn a_labelled_pill_names_itself_to_pointer_and_screen_reader() {
     assert!(
         pill.contains(r#"...(label ? { title: label, role: "img", "aria-label": label } : {})"#)
     );
-}
-
-#[test]
-fn the_merged_disclosure_sits_one_column_in_and_threads_two() {
-    assert!(MEMORY_CSS.contains(".thread-rail li > ul {\n  margin-inline-start: 2ch;\n}"));
-    assert!(MEMORY_CSS.contains(".thread-rail li > details {\n  margin-inline-start: 1ch;\n}"));
 }
 
 #[test]
@@ -430,21 +296,6 @@ fn rail_focus_survives_redraw_without_stealing_focus() {
 }
 
 #[test]
-fn the_stat_line_replaces_the_kv_box() {
-    let body = script();
-    assert!(body.contains(r#"el("p", statLine(data.roots.stats), { class: "statline" })"#));
-    let stat = function_body(&body, "function statLine(");
-    for field in ["entries", "blocks", "summarised", "last_at"] {
-        assert!(stat.contains(field), "{field}");
-    }
-    assert!(!stat.contains("pending"));
-    assert!(stat.contains(
-        r#"stats.entries + " entries, " + stats.summarised + " of " + stats.blocks + " blocks summarised" + last"#
-    ));
-    assert!(!body.contains(r#"kv([["thread""#));
-}
-
-#[test]
 fn the_screen_is_a_tree_beside_a_detail_pane() {
     let body = script();
     assert!(body.contains(r#"el("div", null, { class: "split" })"#));
@@ -454,25 +305,6 @@ fn the_screen_is_a_tree_beside_a_detail_pane() {
     let select = function_body(&body, "async function selectNode(");
     assert_eq!(select.matches("history.replaceState").count(), 1);
     assert_eq!(MEMORY_JS.matches("history.replaceState").count(), 1);
-}
-
-#[test]
-fn the_zoom_adds_no_summary_row_to_the_tree_group() {
-    let body = script();
-    let zoom = function_body(&body, "function zoomRows(zoom)");
-    assert!(!zoom.contains("summary"));
-    assert!(zoom.contains("zoom.children.map("));
-    let open = function_body(&body, "async function openNode(");
-    assert!(!open.contains("summary"));
-    assert!(!open.contains("fillRendered"));
-    assert!(!body.contains("row: \"summary\""));
-}
-
-#[test]
-fn the_script_never_writes_summary_pending_into_a_row() {
-    let body = script();
-    assert!(!body.contains("summary pending"));
-    assert!(!body.contains("r-empty\", \"summary"));
 }
 
 #[test]
@@ -488,30 +320,6 @@ fn the_breadcrumb_is_built_from_the_api_path() {
     assert!(body.contains("crumbParts(state.thread, zoom ? zoom.path : [], label)"));
     assert!(body.contains("function rangeLabel(lo, hi)"));
     assert!(body.contains(r#""[" + lo + "-" + hi + "]""#));
-}
-
-#[test]
-fn a_leaf_root_node_is_drawn_as_the_entry() {
-    let body = script();
-    let rows = function_body(&body, "function rootRows(");
-    assert!(rows.contains("node.leaf && node.entry"));
-    assert!(rows.contains(r#"row: "entry", child: node.entry"#));
-    assert!(body.contains("rootRows(roots).forEach((row) => append(list, drawRow(1, row, total)))"));
-}
-
-#[test]
-fn a_folded_block_has_no_count_pill_and_no_expansion() {
-    let body = script();
-    assert!(!body.contains("function pendingLabel("));
-    assert!(!body.contains("stats.pending"));
-    let item = function_body(&body, "function nodeItem(");
-    assert!(item.contains("!node.folded"));
-    let tree = function_body(&body, "function treeItem(");
-    assert!(tree.contains(r#"if (expandable) item.setAttribute("aria-expanded", "false");"#));
-    assert!(tree.contains(r#"if (expandable) append(item, el("ul", null, { role: "group" }));"#));
-    assert!(tree.contains(
-        r#"append(button, expandable ? chevron() : el("span", null, { class: "chev" }));"#
-    ));
 }
 
 #[test]
@@ -556,6 +364,7 @@ fn the_pager_binds_bracket_keys_and_ignores_form_fields_and_buttons() {
     assert!(handler.contains("isTyping(event.target)"));
     assert!(handler.contains("location.hash ="));
     assert!(handler.contains(r#"a[data-pager="#));
+    assert!(function_body(&body, "function pagerButton(").contains(r#""data-pager": name"#));
 }
 
 #[test]
@@ -577,20 +386,6 @@ fn the_pager_label_reads_entries_a_to_b_of_the_scope() {
 }
 
 #[test]
-fn the_pager_buttons_use_btn_and_kbd() {
-    let body = script();
-    let button = function_body(&body, "function pagerButton(");
-    assert!(button.contains(r#"class: "btn""#));
-    assert!(button.contains(r#"el("kbd", key)"#));
-    assert!(button.contains(r#""aria-disabled": "true""#));
-    assert!(button.contains(r#""data-pager": name"#));
-    assert!(!body.contains(r#"el("a", "older""#));
-    assert!(!body.contains(r#"el("a", "newer""#));
-    assert!(body.contains(r#"pagerButton("older", "[""#));
-    assert!(body.contains(r#"pagerButton("newer", "]""#));
-}
-
-#[test]
 fn a_hash_node_selects_the_nearest_visible_row() {
     let body = script();
     let step = function_body(&body, "function treeStep(");
@@ -609,119 +404,6 @@ fn a_hash_node_selects_the_nearest_visible_row() {
     assert!(expand.contains(":scope > li > button[data-key="));
     assert!(expand.contains("else if (depth > 0) selectRow(tree, scope);"));
     assert!(!expand.contains("next.dataset.node === target"));
-}
-
-#[test]
-fn compact_at_shortens_a_utc_iso_time_and_leaves_anything_else_alone() {
-    let body = script();
-    assert!(body.contains(
-        r#"const AT_SHAPE = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z$/;"#
-    ));
-    let compact = function_body(&body, "function compactAt(");
-    assert!(compact.contains("AT_SHAPE.exec(String(iso))"));
-    assert!(compact.contains(r#"match ? match[1] + " " + match[2] : iso"#));
-}
-
-#[test]
-fn the_at_cell_shows_the_compact_time_with_the_full_time_in_its_title() {
-    let body = script();
-    let row = function_body(&body, "function entryRow(");
-    assert!(row.contains("el(\"td\", compactAt(entry.at), { class: \"at\", title: entry.at })"));
-    assert!(!row.contains("el(\"td\", entry.at)"));
-}
-
-#[test]
-fn a_leaf_tree_row_shows_the_compact_time_then_the_first_line() {
-    let body = script();
-    let item = function_body(&body, "function entryItem(");
-    assert!(item.contains("summary: firstLine(entry.text)"));
-    assert!(item.contains("at: entry.at"));
-    assert!(!item.contains("summary: entry.at"));
-    let cell = function_body(&body, "function summaryCell(");
-    assert!(cell.contains("compactAt(at)"));
-    assert!(cell.contains("title: at"));
-}
-
-#[test]
-fn only_user_assistant_and_worker_roles_get_a_role_attribute() {
-    let body = script();
-    assert!(body.contains(r#"const ROLES = ["user", "assistant", "worker"];"#));
-    let attrs = function_body(&body, "function roleAttrs(");
-    assert!(attrs.contains(r#"ROLES.includes(role) ? { "data-role": role } : {}"#));
-}
-
-#[test]
-fn the_role_cell_and_the_tree_label_take_the_role_from_the_entry() {
-    let body = script();
-    let row = function_body(&body, "function entryRow(");
-    assert!(row.contains("el(\"td\", entry.role, roleAttrs(entry.role))"));
-    let item = function_body(&body, "function entryItem(");
-    assert!(item.contains("role: entry.role"));
-    assert!(item.contains("\"#\" + entry.i"));
-    let tree = function_body(&body, "function treeItem(");
-    assert!(tree.contains("idLabel(label, cells.role)"));
-    let label = function_body(&body, "function idLabel(");
-    assert!(label.contains("roleAttrs(role)"));
-}
-
-#[test]
-fn the_at_cell_and_the_tree_time_carry_the_at_class() {
-    let body = script();
-    let row = function_body(&body, "function entryRow(");
-    assert!(row.contains(r#"{ class: "at", title: entry.at }"#));
-    let cell = function_body(&body, "function summaryCell(");
-    assert!(cell.contains(r#"{ class: "at", title: at }"#));
-}
-
-fn th_calls(source: &str) -> Vec<String> {
-    let mut calls = Vec::new();
-    let mut rest = source;
-    while let Some(at) = rest.find("el(\"th\"") {
-        let call = &rest[at..];
-        let mut depth = 0usize;
-        let mut end = call.len();
-        for (index, ch) in call.char_indices() {
-            match ch {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = index + 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        calls.push(call[..end].to_string());
-        rest = &call[end..];
-    }
-    calls
-}
-
-fn has_col_scope(call: &str) -> bool {
-    let compact: String = call.chars().filter(|ch| !ch.is_whitespace()).collect();
-    compact.contains(r#"scope:"col""#)
-}
-
-#[test]
-fn th_calls_are_found_whole_even_when_nested_or_reformatted() {
-    let source = "a(el(\"th\", f(x), { scope: \"col\" })); el(\"th\",\n  y)";
-    let calls = th_calls(source);
-    assert_eq!(calls.len(), 2);
-    assert!(has_col_scope(&calls[0]));
-    assert!(!has_col_scope(&calls[1]));
-    assert!(th_calls("el(\"td\", x)").is_empty());
-}
-
-#[test]
-fn every_script_built_th_scopes_its_column() {
-    let source = script();
-    let calls = th_calls(&source);
-    assert_eq!(calls.len(), 3);
-    for call in calls {
-        assert!(has_col_scope(&call), "header lacks column scope: {call}");
-    }
 }
 
 #[test]

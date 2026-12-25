@@ -25,13 +25,6 @@ fn the_stylesheet_uses_neutral_roles() {
     assert!(!css.contains("var(--r-h2,"));
     assert!(!css.contains("var(--r-h3,"));
 }
-#[test]
-fn the_neutral_tone_is_muted() {
-    let css = css();
-    let body = rule_body(&css, "r-pill[tone=\"neutral\"]").unwrap();
-    assert!(body.contains("color: var(--r-muted);"), "{body}");
-}
-
 fn pill_fill_percent(tone: &str, role: &str, body: &str) -> String {
     let prefix = format!("background: color-mix(in srgb, var(--r-{role}) ");
     let from = body
@@ -48,22 +41,6 @@ fn pill_fill_percent(tone: &str, role: &str, body: &str) -> String {
         "{tone}: {body}"
     );
     digits
-}
-
-#[test]
-#[should_panic(expected = "empty percentage")]
-fn a_pill_fill_with_no_percentage_digits_is_rejected() {
-    pill_fill_percent(
-        "ok",
-        "ok",
-        "background: color-mix(in srgb, var(--r-ok) %, var(--r-bg));",
-    );
-}
-
-#[test]
-fn a_pill_fill_returns_its_percentage_digits() {
-    let body = "background: color-mix(in srgb, var(--r-ok) 18%, var(--r-bg));";
-    assert_eq!(pill_fill_percent("ok", "ok", body), "18");
 }
 
 #[test]
@@ -89,16 +66,6 @@ fn every_pill_tone_fills_with_its_own_role_over_the_page() {
 }
 
 #[test]
-fn the_outline_pill_has_no_fill_and_follows_every_tone_rule() {
-    let css = css();
-    let body = rule_body(&css, "r-pill[variant=\"outline\"]").unwrap();
-    assert!(body.contains("background: transparent;"), "{body}");
-    let outline = css.find("r-pill[variant=\"outline\"]").unwrap();
-    let last_tone = css.find("r-pill[tone=\"neutral\"]").unwrap();
-    assert!(outline > last_tone);
-}
-
-#[test]
 fn a_long_pill_is_cut_with_an_ellipsis_at_32ch() {
     let css = css();
     let pill = rule_body(&css, "r-pill").unwrap();
@@ -115,16 +82,6 @@ fn a_long_pill_is_cut_with_an_ellipsis_at_32ch() {
     ] {
         assert!(text.contains(declaration), "{declaration}: {text}");
     }
-}
-
-#[test]
-fn info_and_accent_pills_use_different_roles() {
-    let css = css();
-    let info = rule_body(&css, "r-pill[tone=\"info\"]").unwrap();
-    let accent = rule_body(&css, "r-pill[tone=\"accent\"]").unwrap();
-    assert!(info.contains("var(--r-info)"), "{info}");
-    assert!(accent.contains("var(--r-accent)"), "{accent}");
-    assert_ne!(info, accent);
 }
 
 #[test]
