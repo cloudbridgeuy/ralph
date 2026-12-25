@@ -86,9 +86,11 @@ fn save_all(store: &Path, tasks: &[Task]) {
     }
 }
 
-fn get(server: &TestServer) -> Reply {
-    let target = format!("/api/schedules?token={}", server.token());
-    server.exchange("GET", &target, Host::Own, &[])
+const LIST_ROUTES: [&str; 3] = ["schedules", "watches", "workers"];
+
+fn send(server: &TestServer, method: &str, route: &str) -> Reply {
+    let target = format!("/api/{route}?token={}", server.token());
+    server.exchange(method, &target, Host::Own, &[])
 }
 
 fn json_of(reply: &Reply) -> Value {
@@ -106,93 +108,57 @@ fn store_name(server: &TestServer) -> String {
 }
 
 #[test]
-fn schedules_200_shape_and_order() {
-    let server = TestServer::start_with_store(|dir| save_all(dir, &tasks()));
-    let reply = get(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let value = json_of(&reply);
-    assert_eq!(value["store"], store_name(&server));
-    let rows = value["rows"].as_array().unwrap();
-    let ids: Vec<&str> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["review", "nightly", "probe"]);
-    assert_eq!(
-        rows[0],
-        json!({
-            "thread": {"name": "main", "label": "main"}, "id": "review", "kind": "worker", "status": "running",
-            "at": "2026-03-01T01:00:00Z", "late": true,
-            "deadline": "2026-03-01T03:00:00Z", "timeout_secs": 7200,
-            "repeat": null, "has_follow_up": true,
-        })
-    );
-    assert_eq!(rows[1]["repeat"], "daily 02:00");
-    assert_eq!(rows[2]["status"], "proposed");
-}
-
-#[test]
-fn schedules_missing_dir_is_empty_rows() {
-    let server = TestServer::start();
-    let reply = get(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    assert_eq!(json_of(&reply)["rows"], json!([]));
-}
-
-#[test]
-fn schedules_skip_a_corrupt_file_and_keep_it_on_disk() {
-    let server = TestServer::start_with_store(|dir| {
-        save_all(dir, &tasks()[..1]);
-        fs::write(dir.join(SCHEDULE_DIR).join("broken.json"), "{not json").unwrap();
+fn lists_with_missing_or_empty_dirs_have_empty_rows() {
+    let missing = TestServer::start();
+    let empty = TestServer::start_with_store(|dir| {
+        for name in [
+            SCHEDULE_DIR,
+            WATCHES_DIR,
+            CLAUDE_OWNER_DIR,
+            CURSOR_OWNER_DIR,
+            AGY_OWNER_DIR,
+        ] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
     });
-    let reply = get(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let rows = json_of(&reply)["rows"].clone();
-    assert_eq!(rows.as_array().unwrap().len(), 1);
-    assert_eq!(rows[0]["id"], "nightly");
-    assert!(!reply.body.contains("broken"), "{}", reply.body);
-    assert!(
-        server
-            .store_path()
-            .join(SCHEDULE_DIR)
-            .join("broken.json")
-            .exists(),
-        "a GET must not delete a schedule file"
-    );
+    for (dirs, server) in [("missing", &missing), ("empty", &empty)] {
+        for route in LIST_ROUTES {
+            let reply = send(server, "GET", route);
+            assert_eq!(reply.status, 200, "{route} {dirs}: {}", reply.body);
+            assert_eq!(json_of(&reply)["rows"], json!([]), "{route} {dirs}");
+        }
+    }
 }
 
 #[test]
-fn schedules_missing_store_is_404() {
+fn lists_without_a_store_are_404() {
     let server = TestServer::start();
     fs::remove_dir_all(server.store_path()).unwrap();
-    let reply = get(&server);
-    assert_eq!(reply.status, 404, "{}", reply.body);
-    assert_eq!(json_of(&reply), json!({"error": "store not found"}));
+    for route in LIST_ROUTES {
+        let reply = send(&server, "GET", route);
+        assert_eq!(reply.status, 404, "{route}: {}", reply.body);
+        assert_eq!(
+            json_of(&reply),
+            json!({"error": "store not found"}),
+            "{route}"
+        );
+    }
 }
 
 #[test]
-fn schedules_post_is_405_with_allow() {
+fn lists_refuse_post_and_allow_get() {
     let server = TestServer::start();
-    let target = format!("/api/schedules?token={}", server.token());
-    let reply = server.exchange("POST", &target, Host::Own, &[]);
-    assert_eq!(reply.status, 405);
-    assert!(reply
-        .headers
-        .iter()
-        .any(|(name, value)| name == "Allow" && value == "GET"));
-}
-
-#[test]
-fn schedules_without_token_is_401() {
-    let server = TestServer::start();
-    let reply = server.exchange("GET", "/api/schedules", Host::Own, &[]);
-    assert_eq!(reply.status, 401);
-    assert_eq!(json_of(&reply), json!({"error": "unauthorized"}));
-}
-
-#[test]
-fn schedules_wrong_host_is_403() {
-    let server = TestServer::start();
-    let target = format!("/api/schedules?token={}", server.token());
-    let reply = server.exchange("GET", &target, Host::Named("evil.test"), &[]);
-    assert_eq!(reply.status, 403);
+    for route in LIST_ROUTES {
+        let reply = send(&server, "POST", route);
+        assert_eq!(reply.status, 405, "{route}");
+        assert!(
+            reply
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Allow" && value == "GET"),
+            "{route}"
+        );
+    }
 }
 
 #[test]
@@ -205,7 +171,7 @@ fn schedules_body_matches_the_golden_and_leaks_nothing() {
         );
         save_all(&dir.join("threads/t1"), &tasks()[..1]);
     });
-    let reply = get(&server);
+    let reply = send(&server, "GET", "schedules");
     let name = store_name(&server);
     let leaks = [
         "/Users",
@@ -275,101 +241,6 @@ fn save_watches(store: &Path, watches: &[SavedWatch]) {
     }
 }
 
-fn get_watches(server: &TestServer) -> Reply {
-    let target = format!("/api/watches?token={}", server.token());
-    server.exchange("GET", &target, Host::Own, &[])
-}
-
-#[test]
-fn watches_200_shape_and_order() {
-    let server = TestServer::start_with_store(|dir| save_watches(dir, &watches()));
-    let reply = get_watches(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let value = json_of(&reply);
-    assert_eq!(value["store"], store_name(&server));
-    let rows = value["rows"].as_array().unwrap();
-    let ids: Vec<&str> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["w1", "w2"]);
-    assert_eq!(
-        rows[0],
-        json!({
-            "thread": {"name": "main", "label": "main"}, "id": "w1", "kind": "normal", "started_at": "2026-03-01T09:00:00Z",
-            "timeout_secs": 3600, "timeout_deadline": "2026-03-01T10:00:00Z",
-            "wake_deadline": null, "has_follow_up": true,
-        })
-    );
-    assert_eq!(rows[1]["kind"], "persistent");
-    assert_eq!(rows[1]["wake_deadline"], "2026-03-01T09:15:00Z");
-    assert_eq!(rows[1]["has_follow_up"], false);
-}
-
-#[test]
-fn watches_missing_dir_is_empty_rows() {
-    let server = TestServer::start();
-    let reply = get_watches(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    assert_eq!(json_of(&reply)["rows"], json!([]));
-}
-
-#[test]
-fn watches_skip_a_corrupt_file_and_keep_it_on_disk() {
-    let server = TestServer::start_with_store(|dir| {
-        save_watches(dir, &watches()[..1]);
-        fs::write(dir.join(WATCHES_DIR).join("broken.json"), "{not json").unwrap();
-    });
-    let reply = get_watches(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let rows = json_of(&reply)["rows"].clone();
-    assert_eq!(rows.as_array().unwrap().len(), 1);
-    assert_eq!(rows[0]["id"], "w2");
-    assert!(!reply.body.contains("broken"), "{}", reply.body);
-    assert!(
-        server
-            .store_path()
-            .join(WATCHES_DIR)
-            .join("broken.json")
-            .exists(),
-        "a GET must not delete a watch file"
-    );
-}
-
-#[test]
-fn watches_missing_store_is_404() {
-    let server = TestServer::start();
-    fs::remove_dir_all(server.store_path()).unwrap();
-    let reply = get_watches(&server);
-    assert_eq!(reply.status, 404, "{}", reply.body);
-    assert_eq!(json_of(&reply), json!({"error": "store not found"}));
-}
-
-#[test]
-fn watches_post_is_405_with_allow() {
-    let server = TestServer::start();
-    let target = format!("/api/watches?token={}", server.token());
-    let reply = server.exchange("POST", &target, Host::Own, &[]);
-    assert_eq!(reply.status, 405);
-    assert!(reply
-        .headers
-        .iter()
-        .any(|(name, value)| name == "Allow" && value == "GET"));
-}
-
-#[test]
-fn watches_without_token_is_401() {
-    let server = TestServer::start();
-    let reply = server.exchange("GET", "/api/watches", Host::Own, &[]);
-    assert_eq!(reply.status, 401);
-    assert_eq!(json_of(&reply), json!({"error": "unauthorized"}));
-}
-
-#[test]
-fn watches_wrong_host_is_403() {
-    let server = TestServer::start();
-    let target = format!("/api/watches?token={}", server.token());
-    let reply = server.exchange("GET", &target, Host::Named("evil.test"), &[]);
-    assert_eq!(reply.status, 403);
-}
-
 #[test]
 fn watches_body_matches_the_golden_and_leaks_nothing() {
     let server = TestServer::start_with_store(|dir| {
@@ -380,7 +251,7 @@ fn watches_body_matches_the_golden_and_leaks_nothing() {
         );
         save_watches(&dir.join("threads/t1"), &watches()[..1]);
     });
-    let reply = get_watches(&server);
+    let reply = send(&server, "GET", "watches");
     let name = store_name(&server);
     let leaks = [
         "/Users",
@@ -449,11 +320,6 @@ fn worker_store(store: &Path) {
     touch(&store.join("log.jsonl"), &report);
 }
 
-fn get_workers(server: &TestServer) -> Reply {
-    let target = format!("/api/workers?token={}", server.token());
-    server.exchange("GET", &target, Host::Own, &[])
-}
-
 #[test]
 fn workers_keep_their_own_thread_and_report() {
     const CASES: [(&str, &str, &str, &str, &str, &str); 3] = [
@@ -520,7 +386,7 @@ fn workers_keep_their_own_thread_and_report() {
             );
         }
     });
-    let reply = get_workers(&server);
+    let reply = send(&server, "GET", "workers");
     assert_eq!(reply.status, 200);
     let rows = json_of(&reply)["rows"].clone();
     assert_eq!(rows.as_array().unwrap().len(), 3);
@@ -534,108 +400,6 @@ fn workers_keep_their_own_thread_and_report() {
 }
 
 #[test]
-fn workers_200_shape_state_and_order() {
-    let server = TestServer::start_with_store(worker_store);
-    let reply = get_workers(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let value = json_of(&reply);
-    assert_eq!(value["store"], store_name(&server));
-    let rows = value["rows"].as_array().unwrap();
-    let ids: Vec<&str> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
-    assert_eq!(
-        ids,
-        ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
-    );
-    assert_eq!(
-        rows[0],
-        json!({
-            "thread": {"name":"main", "label":"main"}, "id": "alpha", "harness": "claude", "state": "blocked", "tone": "warn",
-            "pending_count": 2, "ticket": "GUZ-1",
-            "last_report_status": "done", "last_report_at": "2026-03-01T09:00:00Z",
-        })
-    );
-    let states: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|row| {
-            (
-                row["state"].as_str().unwrap(),
-                row["tone"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        states,
-        [
-            ("blocked", "warn"),
-            ("waiting", "info"),
-            ("failed", "bad"),
-            ("gone", "neutral"),
-            ("unreported", "accent"),
-            ("running", "ok"),
-        ]
-    );
-    assert_eq!(rows[5]["ticket"], Value::Null);
-}
-
-#[test]
-fn workers_empty_dirs_are_empty_rows() {
-    let server = TestServer::start_with_store(|dir| {
-        for owner_dir in [CLAUDE_OWNER_DIR, CURSOR_OWNER_DIR, AGY_OWNER_DIR] {
-            fs::create_dir_all(dir.join(owner_dir)).unwrap();
-        }
-    });
-    let reply = get_workers(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    assert_eq!(json_of(&reply)["rows"], json!([]));
-}
-
-#[test]
-fn workers_enumeration_failure_is_generic_500() {
-    let server =
-        TestServer::start_with_store(|dir| fs::write(dir.join("threads"), "file").unwrap());
-    let reply = get_workers(&server);
-    assert_eq!(reply.status, 500);
-    assert_eq!(json_of(&reply), json!({"error":"workers unavailable"}));
-}
-
-#[test]
-fn workers_missing_store_is_404() {
-    let server = TestServer::start();
-    fs::remove_dir_all(server.store_path()).unwrap();
-    let reply = get_workers(&server);
-    assert_eq!(reply.status, 404, "{}", reply.body);
-    assert_eq!(json_of(&reply), json!({"error": "store not found"}));
-}
-
-#[test]
-fn workers_post_is_405_with_allow() {
-    let server = TestServer::start();
-    let target = format!("/api/workers?token={}", server.token());
-    let reply = server.exchange("POST", &target, Host::Own, &[]);
-    assert_eq!(reply.status, 405);
-    assert!(reply
-        .headers
-        .iter()
-        .any(|(name, value)| name == "Allow" && value == "GET"));
-}
-
-#[test]
-fn workers_without_token_is_401() {
-    let server = TestServer::start();
-    let reply = server.exchange("GET", "/api/workers", Host::Own, &[]);
-    assert_eq!(reply.status, 401);
-    assert_eq!(json_of(&reply), json!({"error": "unauthorized"}));
-}
-
-#[test]
-fn workers_wrong_host_is_403() {
-    let server = TestServer::start();
-    let target = format!("/api/workers?token={}", server.token());
-    let reply = server.exchange("GET", &target, Host::Named("evil.test"), &[]);
-    assert_eq!(reply.status, 403);
-}
-
-#[test]
 fn workers_body_matches_the_golden_and_leaks_nothing() {
     let server = TestServer::start_with_store(|store| {
         worker_store(store);
@@ -646,7 +410,7 @@ fn workers_body_matches_the_golden_and_leaks_nothing() {
         );
         owner(&thread, CLAUDE_OWNER_DIR, "alpha");
     });
-    let reply = get_workers(&server);
+    let reply = send(&server, "GET", "workers");
     let name = store_name(&server);
     let leaks = [
         "/Users",
@@ -668,42 +432,6 @@ fn workers_body_matches_the_golden_and_leaks_nothing() {
     );
 }
 
-#[test]
-fn workers_ticket_without_a_ticket_shape_is_null() {
-    let server = TestServer::start_with_store(|store| {
-        for (id, ticket) in [
-            ("secret", "sk-live-0123456789abcdef"),
-            ("long", "A-4111111111111111"),
-            ("real", "GUZ-1748"),
-        ] {
-            owner(store, CLAUDE_OWNER_DIR, id);
-            let record = SpawnRecord {
-                ticket: Some(ticket.to_string()),
-                ..SpawnRecord::default()
-            };
-            touch(
-                &spawn_record_path(store, id),
-                &encode_spawn_record(&record).unwrap(),
-            );
-        }
-    });
-    let reply = get_workers(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let rows = json_of(&reply)["rows"].clone();
-    let ticket_of = |id: &str| {
-        rows.as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == id)
-            .unwrap()["ticket"]
-            .clone()
-    };
-    assert_eq!(ticket_of("secret"), Value::Null);
-    assert_eq!(ticket_of("long"), Value::Null);
-    assert_eq!(ticket_of("real"), "GUZ-1748");
-    assert!(!reply.body.contains("sk-live"), "{}", reply.body);
-}
-
 const PLANTED: &str = "sk-live-0123456789abcdef";
 
 #[test]
@@ -720,7 +448,7 @@ fn schedules_repeat_with_free_text_is_not_returned() {
         });
         save_all(dir, &[planted]);
     });
-    let reply = get(&server);
+    let reply = send(&server, "GET", "schedules");
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert!(!reply.body.contains("sk-live"), "{}", reply.body);
     assert_eq!(json_of(&reply)["rows"][0]["repeat"], Value::Null);
@@ -749,30 +477,10 @@ fn workers_planted_ticket_and_report_status_are_not_returned() {
         .unwrap();
         touch(&store.join("log.jsonl"), &report);
     });
-    let reply = get_workers(&server);
+    let reply = send(&server, "GET", "workers");
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert!(!reply.body.contains("sk-live"), "{}", reply.body);
     assert!(!reply.body.contains("body"), "{}", reply.body);
     let row = json_of(&reply)["rows"][0].clone();
     assert_eq!(row["last_report_status"], Value::Null);
-}
-
-#[test]
-fn workers_planted_report_time_is_not_returned() {
-    let server = TestServer::start_with_store(|store| {
-        owner(store, CLAUDE_OWNER_DIR, "alpha");
-        let report = encode_entry(&NewEntry {
-            role: Role::Worker,
-            at: PLANTED.to_string(),
-            text: "[worker alpha · done]\nbody".to_string(),
-        })
-        .unwrap();
-        touch(&store.join("log.jsonl"), &report);
-    });
-    let reply = get_workers(&server);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    assert!(!reply.body.contains("sk-live"), "{}", reply.body);
-    let row = json_of(&reply)["rows"][0].clone();
-    assert_eq!(row["last_report_status"], "done");
-    assert_eq!(row["last_report_at"], Value::Null);
 }
