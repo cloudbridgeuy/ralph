@@ -109,11 +109,12 @@ pub fn worker_refs(id: &str, turns: &[u64]) -> Vec<String> {
 }
 
 pub fn worker_refs_to_prune(id: &str, turns: &[u64], keep: usize) -> Vec<String> {
-    let mut sorted = turns.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let pruned = sorted.len().saturating_sub(keep);
-    worker_refs(id, &sorted[..pruned])
+    let mut later: Vec<u64> = turns.iter().copied().filter(|turn| *turn > 0).collect();
+    later.sort_unstable();
+    later.dedup();
+    let kept_later = keep.saturating_sub(usize::from(turns.contains(&0)));
+    let pruned = later.len().saturating_sub(kept_later);
+    worker_refs(id, &later[..pruned])
 }
 
 pub fn side_dir(store: &Path, slug: &str) -> PathBuf {
@@ -669,7 +670,7 @@ mod tests {
     fn worker_refs_to_prune_drops_the_oldest() {
         assert_eq!(
             worker_refs_to_prune("A", &[4, 0, 2, 1], 2),
-            ["refs/ralph/workers/A/turn-0", "refs/ralph/workers/A/turn-1"]
+            ["refs/ralph/workers/A/turn-1", "refs/ralph/workers/A/turn-2"]
         );
         assert!(worker_refs_to_prune("A", &[0, 1], 2).is_empty());
         assert!(worker_refs_to_prune("A", &[], 20).is_empty());

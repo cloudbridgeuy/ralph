@@ -425,6 +425,23 @@ mod red_tests {
         Ok(())
     }
     #[test]
+    fn pruning_keeps_the_spawn_turn_and_close_removes_it() -> io::Result<()> {
+        let (_dir, site) = setup()?;
+        let changes = open(&site)?;
+        for _ in 0..25 {
+            changes.snapshot_turn()?;
+        }
+        let kept: Vec<u64> = std::iter::once(0).chain(6..25).collect();
+        let mut turns = changes.turns()?;
+        turns.sort_unstable();
+        assert_eq!(turns, kept);
+        assert_eq!(changes.snapshot_turn()?, 25);
+        changes.clear()?;
+        assert!(changes.turns()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn no_red_only_for_tests() -> io::Result<()> {
         let (_dir, site) = setup()?;
         let changes = open(&site)?;

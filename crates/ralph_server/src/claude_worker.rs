@@ -16,6 +16,7 @@ use crate::subprocess::exited_unreaped;
 use crate::transport::stdio::{stop_child, stop_groups};
 use crate::warn::{warn, warn_if_err};
 use crate::watches::locked;
+use crate::worker_changes::WorkerChanges;
 use crate::worker_events::{apply_effect, push_event, Events};
 use crate::worker_mcp::Inbox;
 use crate::worker_shell::spawn_in_shell;
@@ -29,6 +30,7 @@ use ralph_core::claude_leftovers::{
     claude_transcript_path, configured_dir, spawned_claude_dir, CLAUDE_CONFIG_DIR_ENV,
 };
 use ralph_core::schedule_resume::has_open_run;
+use ralph_core::snapshot::WorkerSite;
 use ralph_core::stream::user_line;
 use ralph_core::worker::{
     acp_mcp_server, activity_path, auto_answer, bind_started_turn, claude_mcp_config,
@@ -94,6 +96,7 @@ struct Shared {
     exited: AtomicBool,
     finished: AtomicBool,
     usage: Option<HeadlessUsage>,
+    changes: Option<WorkerChanges>,
 }
 
 struct HeadlessUsage {
@@ -142,11 +145,13 @@ impl Shared {
     }
 
     fn signal(&self, signal: ThreadSignal) {
-        let now = WorkerNow {
-            closing: self.closing.load(Ordering::SeqCst),
-            last_report_working: self.markers.working.exists(),
-        };
-        self.drive(|turns| claude_turn_signal(turns, signal, &now));
+        self.drive(|turns| {
+            let now = WorkerNow {
+                closing: self.closing.load(Ordering::SeqCst),
+                last_report_working: self.markers.working.exists(),
+            };
+            claude_turn_signal(turns, signal, &now)
+        });
     }
 
     fn show_self_started_turn(&self) {
@@ -278,7 +283,11 @@ impl Shared {
                 Action::InterruptResult { entry, outcome } => {
                     write_interrupt_result(&self.results, &entry, outcome);
                 }
-                Action::Snapshot => {}
+                Action::Snapshot => {
+                    if let Some(changes) = &self.changes {
+                        changes.snapshot_turn_or_warn();
+                    }
+                }
             }
         }
     }
@@ -342,6 +351,17 @@ fn real_transcript_path(claude_dir: &Path, worktree: &Path, session_id: &str) ->
         .canonicalize()
         .unwrap_or_else(|_| worktree.to_path_buf());
     claude_transcript_path(claude_dir, &real.to_string_lossy(), session_id)
+}
+
+fn worker_changes(id: &str, store: &Path, request: &SpawnRequest) -> Option<WorkerChanges> {
+    if !request.snapshots {
+        return None;
+    }
+    WorkerChanges::open(&WorkerSite {
+        store: store.to_path_buf(),
+        id: id.to_string(),
+        worktree: request.worktree.clone(),
+    })
 }
 
 fn headless_usage(
@@ -592,6 +612,7 @@ impl ClaudeWorker {
             exited: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             usage: headless_usage(id, store, request, &config, &expected_session),
+            changes: worker_changes(id, store, request),
         });
         let fresh;
         let record = match resume {
@@ -699,6 +720,7 @@ impl ClaudeWorker {
         self.finished.recv_timeout(SHUTDOWN_GRACE).ok();
         stop_child(&mut self.child);
         sweep_tree(&tree);
+        drop(locked(&self.shared.turns));
         release_owner(&self.shared, &self.owner);
     }
 }
