@@ -98,13 +98,13 @@ impl Marionette {
                 webdriver::ConnectStep::Wait => sleep(READY_POLL),
                 webdriver::ConnectStep::Exited(status) => {
                     return Err(ConnectError::new(
-                        FailureKind::Exited,
+                        FailureKind::Transient,
                         format!("firefox exited before opening marionette ({status})"),
                     ))
                 }
                 webdriver::ConnectStep::TimedOut => {
                     return Err(ConnectError::new(
-                        FailureKind::TimedOut,
+                        FailureKind::Transient,
                         format!(
                             "no marionette within {}s: {last_error}",
                             CONNECT_TIMEOUT.as_secs()
@@ -118,20 +118,20 @@ impl Marionette {
         let mut client = Marionette { stream, next_id: 0 };
         let hello = client.read_message().map_err(|error| {
             ConnectError::new(
-                FailureKind::ConnectionLost,
+                FailureKind::Transient,
                 format!("no marionette hello: {error}"),
             )
         })?;
         webdriver::validate_hello(&hello)
-            .map_err(|error| ConnectError::new(FailureKind::BadHello, error.to_string()))?;
+            .map_err(|error| ConnectError::new(FailureKind::Transient, error.to_string()))?;
         client.stream.set_read_timeout(Some(REPLY_TIMEOUT))?;
         client
             .call("WebDriver:NewSession", &webdriver::new_session_body())
             .map_err(|error| {
-                ConnectError::new(FailureKind::SessionFailed, format!("new session: {error}"))
+                ConnectError::new(FailureKind::Transient, format!("new session: {error}"))
             })?;
         client.navigate("about:blank").map_err(|error| {
-            ConnectError::new(FailureKind::NavigateFailed, format!("navigate: {error}"))
+            ConnectError::new(FailureKind::Transient, format!("navigate: {error}"))
         })?;
         Ok(client)
     }
@@ -247,14 +247,12 @@ fn start_ralph(
     let stdout_tail = Arc::new(Mutex::new(Vec::new()));
     let lines = spawn_line_reader(stdout, Arc::clone(&stdout_tail), Arc::clone(&guard.1));
     let started = Instant::now();
-    let mut read = Vec::new();
     let reason = loop {
         let left = LISTEN_TIMEOUT.saturating_sub(started.elapsed());
         match lines.recv_timeout(left) {
             Ok(Err(note)) => break note,
             Ok(Ok(line)) => {
-                read.push(line);
-                if let Some(listening) = webdriver::find_listening(&read) {
+                if let Some(listening) = webdriver::parse_listening(&line) {
                     return Ok((guard, listening));
                 }
             }
@@ -434,11 +432,6 @@ fn launch_firefox(
     Err(webdriver::format_launch_failure(&reasons).into())
 }
 
-fn record_timed_out_now(out: &Path, name: &str) -> Result<(), BoxError> {
-    fs::create_dir_all(out)?;
-    super::record_timed_out(out, name)
-}
-
 fn capture_group(
     browser: &mut Marionette,
     theme: Theme,
@@ -456,7 +449,7 @@ fn capture_group(
         browser.navigate("about:blank")?;
         browser.navigate(&webdriver::shot_url(&listening.base, shot.screen))?;
         if !browser.wait_ready(shot.screen)? {
-            record_timed_out_now(out, &shot.name())?;
+            super::record_timed_out(out, &shot.name())?;
             timed_out.push(shot.name());
         }
         browser.mask(shot.screen)?;

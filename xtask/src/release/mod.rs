@@ -136,22 +136,24 @@ async fn summary_for(prompt: &str) -> Option<String> {
     }
 }
 
+fn release_editor(visual: Option<&str>, editor: Option<&str>) -> String {
+    ralph_core::chat_draft::editor_argv(None, visual, editor)
+        .0
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "vi".to_string())
+}
+
 async fn edit_notes(draft: &str) -> Result<String> {
     let file = tempfile::Builder::new().suffix(".md").tempfile()?;
     tokio::fs::write(file.path(), draft).await?;
-    let (argv, _) = ralph_core::chat_draft::editor_argv(
-        None,
+    let program = release_editor(
         std::env::var("VISUAL").ok().as_deref(),
         std::env::var("EDITOR").ok().as_deref(),
     );
-    let (program, args) = argv.split_first().ok_or(ReleaseError::EmptyNotes)?;
-    let status = Command::new(program)
-        .args(args)
-        .arg(file.path())
-        .status()
-        .await?;
+    let status = Command::new(&program).arg(file.path()).status().await?;
     if !status.success() {
-        return Err(ReleaseError::CommandFailed(argv.join(" ")));
+        return Err(ReleaseError::CommandFailed(program));
     }
     let edited = tokio::fs::read_to_string(file.path()).await?;
     if edited.trim().is_empty() {
@@ -254,4 +256,17 @@ pub async fn run(command: ReleaseCommand, global: crate::Global) -> Result<()> {
         aprintln!("Push with: {}", p_c(&plan::push_command(&branch, new)));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_editor_falls_back_to_vi() {
+        assert_eq!(release_editor(None, None), "vi");
+        assert_eq!(release_editor(Some(""), Some("")), "vi");
+        assert_eq!(release_editor(Some("hx"), Some("nano")), "hx");
+        assert_eq!(release_editor(None, Some("nano")), "nano");
+    }
 }

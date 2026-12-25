@@ -9,7 +9,6 @@ pub struct Commit {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
-    pub identifier: String,
     pub title: String,
     pub labels: Vec<String>,
 }
@@ -75,7 +74,6 @@ fn parse_ticket(value: &serde_json::Value) -> Option<Ticket> {
         })
         .unwrap_or_default();
     Some(Ticket {
-        identifier: value["identifier"].as_str()?.to_string(),
         title: value["title"].as_str()?.to_string(),
         labels,
     })
@@ -97,9 +95,7 @@ pub fn linear_query(ids: &[u32]) -> String {
     let fields = ids
         .iter()
         .map(|id| {
-            format!(
-                "t{id}: issue(id: \"GUZ-{id}\") {{ identifier title labels {{ nodes {{ name }} }} }}"
-            )
+            format!("t{id}: issue(id: \"GUZ-{id}\") {{ title labels {{ nodes {{ name }} }} }}")
         })
         .collect::<Vec<_>>()
         .join(" ");
@@ -324,7 +320,6 @@ mod tests {
         (
             id,
             Ticket {
-                identifier: format!("GUZ-{id}"),
                 title: title.to_string(),
                 labels: labels.iter().map(|label| label.to_string()).collect(),
             },

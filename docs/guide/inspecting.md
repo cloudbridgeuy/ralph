@@ -42,7 +42,8 @@ Unless `[changes] enabled = false`, ralph snapshots the repo before and after ev
 into a side git dir in the store. Your repo, its refs and its objects are untouched. A chat
 outside a git repo takes no snapshots. A snapshot failure warns and never stops the turn.
 
-- The last 20 turns of the chat, and of each worker, stay.
+- The last 20 turns of the chat, and of each worker, stay. A worker's spawn snapshot stays
+  until the worker closes, and counts as one of its 20.
 - Tracked files are kept even when ignored. Untracked files follow `.gitignore`, so keep big
   files out with `.gitignore`.
 - A store inside the repo is left out of the snapshots.

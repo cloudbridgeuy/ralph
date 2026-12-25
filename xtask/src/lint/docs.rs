@@ -161,7 +161,7 @@ fn report(global: &crate::Global, rule: &str, found: &[String]) -> bool {
     false
 }
 
-fn located(path: &str, hits: Vec<DocHit>) -> impl Iterator<Item = String> + '_ {
+pub(super) fn located(path: &str, hits: Vec<DocHit>) -> impl Iterator<Item = String> + '_ {
     hits.into_iter()
         .map(move |hit| format!("{path}:{} {}", hit.line, hit.name))
 }
@@ -207,10 +207,10 @@ pub async fn run_doc_checks(global: &crate::Global) -> super::error::Result<bool
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn hit(line: usize, name: &str) -> DocHit {
+    pub(in crate::lint) fn hit(line: usize, name: &str) -> DocHit {
         DocHit {
             line,
             name: name.to_string(),

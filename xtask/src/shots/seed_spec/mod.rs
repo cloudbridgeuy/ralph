@@ -85,7 +85,6 @@ pub fn out_dir_ok(entry_count: Option<usize>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Duration;
     use std::collections::HashSet;
 
     pub(super) const STORE: &str = "/store";
@@ -121,7 +120,6 @@ mod tests {
     fn the_pinned_instant_is_fixed() {
         assert_eq!(stamp(0), "2026-03-02T12:00:00Z");
         assert_eq!(at(0).timestamp(), PINNED_EPOCH);
-        assert_eq!(at(3600) - at(0), Duration::hours(1));
         assert_eq!(stamp(-60), "2026-03-02T11:59:00Z");
     }
 

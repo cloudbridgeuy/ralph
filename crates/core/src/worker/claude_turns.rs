@@ -23,7 +23,8 @@ fn self_started_end(end: TurnEnd, now: &WorkerNow) -> Vec<Action> {
         }
         _ => None,
     };
-    let mut actions = vec![Action::Emit(WorkerEvent::TurnEnded(end))];
+    let mut actions = Vec::from_iter((!now.closing).then_some(Action::Snapshot));
+    actions.push(Action::Emit(WorkerEvent::TurnEnded(end)));
     actions.extend(failure);
     actions
 }
@@ -92,7 +93,8 @@ mod tests {
                 assert_eq!(actions, [], "{order:?}");
             } else {
                 let posts = end == failed() && now.last_report_working && !now.closing;
-                let mut expected = vec![Action::Emit(WorkerEvent::TurnEnded(end))];
+                let mut expected = Vec::from_iter((!now.closing).then_some(Action::Snapshot));
+                expected.push(Action::Emit(WorkerEvent::TurnEnded(end)));
                 expected.extend(posts.then(|| Action::PostFailure("boom".into())));
                 assert_eq!(actions, expected, "{order:?}");
             }
@@ -120,6 +122,23 @@ mod tests {
             for event in &order {
                 model.step(*event, now, &order);
             }
+        }
+    }
+
+    #[test]
+    fn a_self_started_turn_snapshots_before_it_ends_unless_closing() {
+        for closing in [false, true] {
+            let now = WorkerNow {
+                closing,
+                last_report_working: false,
+            };
+            let signal = ThreadSignal::TurnEnded(TurnEnd::Succeeded);
+            let actions = claude_turn_signal(&mut Turns::default(), signal, &now);
+            let mut expected = vec![Action::Emit(WorkerEvent::TurnEnded(TurnEnd::Succeeded))];
+            if !closing {
+                expected.insert(0, Action::Snapshot);
+            }
+            assert_eq!(actions, expected, "closing {closing}");
         }
     }
 

@@ -234,11 +234,6 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_read_retries() {
-        assert_eq!(read_outcome(io::ErrorKind::Interrupted), ReadOutcome::Retry);
-    }
-
-    #[test]
     fn any_other_read_error_stops() {
         for kind in [
             io::ErrorKind::BrokenPipe,

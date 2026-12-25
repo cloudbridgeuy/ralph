@@ -211,7 +211,6 @@ fn full(dir: &Path, case: &Case) -> io::Result<Answer> {
     })
 }
 
-/// The path after GUZ-709: decode both indexes, then load only what shows.
 fn indexed(dir: &Path, case: &Case) -> io::Result<Answer> {
     let mut archive = Archive::open(
         Counted::open(&dir.join("log.jsonl"))?,

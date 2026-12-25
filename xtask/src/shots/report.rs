@@ -121,13 +121,6 @@ pub fn render_report(classification: &Classification) -> String {
     )
 }
 
-pub fn require_image_size(name: &str, width: u32, height: u32) -> Result<(), ShotError> {
-    if width == 0 || height == 0 {
-        return Err(ShotError::EmptyImage(name.to_string()));
-    }
-    Ok(())
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct Approvals {
     pub approved: Vec<String>,
@@ -162,14 +155,6 @@ pub fn merge_timed_out(existing: &[String], selected: &[String], fresh: &[String
     merged.sort();
     merged.dedup();
     merged
-}
-
-pub fn add_timed_out(existing: &[String], name: &str) -> Vec<String> {
-    let mut added = existing.to_vec();
-    added.push(name.to_string());
-    added.sort();
-    added.dedup();
-    added
 }
 
 pub fn select_approvals(
@@ -235,11 +220,8 @@ pub fn select_approvals(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shots::core::{diff_images, filter, matrix, restrict_names, Rgba, Screen};
-
-    fn names(items: &[&str]) -> Vec<String> {
-        items.iter().map(|item| item.to_string()).collect()
-    }
+    use crate::shots::core::tests::{image, names};
+    use crate::shots::core::{diff_images, filter, matrix, restrict_names, Screen};
 
     fn pixels(changed: usize, total: usize) -> Measure {
         Measure::Pixels { changed, total }
@@ -356,14 +338,6 @@ mod tests {
         assert!(report.contains("- b.png"));
     }
 
-    fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> Rgba {
-        Rgba {
-            width,
-            height,
-            pixels: pixels.iter().flatten().copied().collect(),
-        }
-    }
-
     #[test]
     fn the_report_names_each_bucket() {
         let report = render_report(&sample());
@@ -382,19 +356,6 @@ mod tests {
         assert_eq!(
             select_approvals(&names(&["a.png"]), true, &names(&["a.png"]), &[], &[]),
             Err(ShotError::AllWithNames)
-        );
-    }
-
-    #[test]
-    fn a_zero_size_image_is_refused() {
-        assert_eq!(require_image_size("a.png", 4, 3), Ok(()));
-        assert_eq!(
-            require_image_size("a.png", 0, 3),
-            Err(ShotError::EmptyImage("a.png".to_string()))
-        );
-        assert_eq!(
-            require_image_size("a.png", 4, 0),
-            Err(ShotError::EmptyImage("a.png".to_string()))
         );
     }
 
@@ -492,24 +453,9 @@ mod tests {
     }
 
     #[test]
-    fn add_timed_out_keeps_existing_entries_and_sorts() {
-        assert_eq!(
-            add_timed_out(&names(&["b.png", "d.png"]), "c.png"),
-            names(&["b.png", "c.png", "d.png"])
-        );
-        assert_eq!(add_timed_out(&[], "a.png"), names(&["a.png"]));
-    }
-
-    #[test]
-    fn add_timed_out_is_idempotent() {
-        let once = add_timed_out(&names(&["a.png"]), "b.png");
-        assert_eq!(add_timed_out(&once, "b.png"), once);
-        assert_eq!(add_timed_out(&once, "a.png"), once);
-    }
-
-    #[test]
     fn a_marker_written_per_shot_survives_a_later_merge() {
-        let marked = add_timed_out(&add_timed_out(&[], "b.png"), "a.png");
+        let first = merge_timed_out(&[], &[], &names(&["b.png"]));
+        let marked = merge_timed_out(&first, &[], &names(&["a.png"]));
         assert_eq!(marked, names(&["a.png", "b.png"]));
         assert_eq!(
             merge_timed_out(&marked, &names(&["c.png"]), &names(&["b.png"])),

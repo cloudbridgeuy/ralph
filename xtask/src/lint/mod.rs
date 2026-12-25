@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use clap::builder::TypedValueParser;
 use error::Result;
+use git::Git;
 use std::ffi::OsString;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ mod colour;
 mod deps;
 mod docs;
 pub mod error;
+mod git;
 mod hooks;
 mod install;
 mod purity;
@@ -51,6 +53,7 @@ run these same checks automatically before each commit.
 The pre-commit hook will:
 - Only check staged Rust files by default
 - Auto-fix formatting issues and re-stage files
+- Refuse to commit, changing nothing, if formatting is needed and a staged file has unstaged changes
 - Block commits if checks fail
 - Support --force flag to check all files"
 )]
@@ -115,7 +118,6 @@ fn summary(all_passed: bool, tests: TestChoice) -> &'static str {
 }
 
 pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
-    // Handle hooks management commands
     if command.install_hooks {
         return hooks::install_hooks(&global).await;
     }
@@ -132,7 +134,6 @@ pub async fn run(command: LintCommand, global: crate::Global) -> Result<()> {
         return hooks::test_hooks().await;
     }
 
-    // Run lint checks
     run_lint_checks(&command, &global).await
 }
 
@@ -154,63 +155,35 @@ async fn run_lint_checks(command: &LintCommand, global: &crate::Global) -> Resul
 
     let mut all_passed = true;
 
-    if !run_cargo_fmt(command, global).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_fmt(command, global).await?;
 
     let target_dir = command.target_dir.as_deref();
 
-    if !run_cargo_check(global, target_dir).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_check(global, target_dir).await?;
 
-    if !run_cargo_clippy(global, target_dir).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_clippy(global, target_dir).await?;
 
-    if tests == TestChoice::Run && !run_cargo_test(global, target_dir).await? {
-        all_passed = false;
-    }
+    all_passed &= tests == TestChoice::Skip || run_cargo_test(global, target_dir).await?;
 
-    if !run_cargo_rail_unify(global).await? {
-        all_passed = false;
-    }
+    all_passed &= run_cargo_rail_unify(global).await?;
 
-    if !run_file_length_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= run_file_length_check(global).await?;
 
-    if !colour::run_raw_colour_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= colour::run_raw_colour_check(global).await?;
 
-    if !web_colour::run_web_colour_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= web_colour::run_web_colour_check(global).await?;
 
-    if !install::run_install_lock_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= install::run_install_lock_check(global).await?;
 
-    if !deps::run_server_deps_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= deps::run_server_deps_check(global).await?;
 
-    if !deps::run_workspace_deps_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= deps::run_workspace_deps_check(global).await?;
 
-    if !purity::run_core_is_pure_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= purity::run_core_is_pure_check(global).await?;
 
-    if !docs::run_doc_checks(global).await? {
-        all_passed = false;
-    }
+    all_passed &= docs::run_doc_checks(global).await?;
 
-    if !typos::run_typos_check(global).await? {
-        all_passed = false;
-    }
+    all_passed &= typos::run_typos_check(global).await?;
 
     aprintln!();
     if all_passed {
@@ -235,7 +208,6 @@ async fn run_cargo_fmt(command: &LintCommand, global: &crate::Global) -> Result<
         aprintln!("{} {}", p_b("🔧"), p_b("Running cargo fmt..."));
     }
 
-    // First check if formatting is needed
     let check_output = tokio::process::Command::new("cargo")
         .args(["fmt", "--check"])
         .output()
@@ -248,7 +220,6 @@ async fn run_cargo_fmt(command: &LintCommand, global: &crate::Global) -> Result<
         return Ok(true);
     }
 
-    // If --fix is enabled or we're in staged_only mode, auto-fix
     if command.fix || command.staged_only {
         if global.is_verbose() {
             aprintln!(
@@ -258,25 +229,49 @@ async fn run_cargo_fmt(command: &LintCommand, global: &crate::Global) -> Result<
             );
         }
 
-        let fmt_status = tokio::process::Command::new("cargo")
-            .arg("fmt")
-            .status()
-            .await?;
+        let mut format = tokio::process::Command::new("cargo");
+        format.arg("fmt");
 
-        if fmt_status.success() {
-            if command.staged_only {
-                // Re-stage formatted files in git hook mode
-                restage_rust_files(global).await?;
-                if !global.is_silent() {
-                    aprintln!("{} {}", p_g("✅"), "Code formatted and re-staged");
-                }
-            } else if !global.is_silent() {
-                aprintln!("{} {}", p_g("✅"), "Code formatted");
-            }
-            Ok(true)
+        let outcome = if command.staged_only {
+            let repository = Git {
+                dir: Path::new("."),
+                env: &[],
+            };
+            format_and_restage(repository, format, global).await?
+        } else if format.status().await?.success() {
+            FormatOutcome::Formatted
         } else {
-            aprintln!("{} {}", p_r("❌"), "cargo fmt failed");
-            Ok(false)
+            FormatOutcome::Failed
+        };
+
+        match outcome {
+            FormatOutcome::Formatted => {
+                if !global.is_silent() {
+                    let done = if command.staged_only {
+                        "Code formatted and re-staged"
+                    } else {
+                        "Code formatted"
+                    };
+                    aprintln!("{} {}", p_g("✅"), done);
+                }
+                Ok(true)
+            }
+            FormatOutcome::Failed => {
+                aprintln!("{} {}", p_r("❌"), "cargo fmt failed");
+                Ok(false)
+            }
+            FormatOutcome::Refused(files) => {
+                aprintln!(
+                    "{} {}",
+                    p_r("❌"),
+                    "Code needs formatting, but these staged files also have unstaged changes:"
+                );
+                for file in &files {
+                    aprintln!("  {}", p_r(file));
+                }
+                aprintln!("Run cargo fmt, stage what you want to commit, and commit again");
+                Ok(false)
+            }
         }
     } else {
         aprintln!(
@@ -429,7 +424,6 @@ async fn run_cargo_rail_unify(global: &crate::Global) -> Result<bool> {
             "{}",
             p_r("Run 'cargo rail unify' to auto-fix dependency issues")
         );
-        // Show the actual output if verbose
         if global.is_verbose() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -444,45 +438,82 @@ async fn run_cargo_rail_unify(global: &crate::Global) -> Result<bool> {
     }
 }
 
-async fn restage_rust_files(global: &crate::Global) -> Result<()> {
-    // Get list of staged Rust files
-    let output = tokio::process::Command::new("git")
-        .args(["diff", "--cached", "--name-only", "--diff-filter=ACM"])
+enum FormatOutcome {
+    Formatted,
+    Failed,
+    Refused(Vec<String>),
+}
+
+async fn format_and_restage(
+    repository: Git<'_>,
+    mut format: tokio::process::Command,
+    global: &crate::Global,
+) -> Result<FormatOutcome> {
+    let staged = rust_files(
+        repository,
+        &["diff", "--cached", "--name-only", "--diff-filter=ACM"],
+    )
+    .await?;
+    let unstaged = rust_files(repository, &["diff", "--name-only"]).await?;
+    let partial: Vec<String> = staged
+        .iter()
+        .filter(|file| unstaged.contains(file))
+        .cloned()
+        .collect();
+
+    if !partial.is_empty() {
+        return Ok(FormatOutcome::Refused(partial));
+    }
+
+    if !format.status().await?.success() {
+        return Ok(FormatOutcome::Failed);
+    }
+
+    restage(repository, &staged, global).await?;
+    Ok(FormatOutcome::Formatted)
+}
+
+async fn rust_files(repository: Git<'_>, args: &[&str]) -> Result<Vec<String>> {
+    let output = tokio::process::Command::from(repository.command())
+        .args(args)
         .output()
         .await?;
 
     if !output.status.success() {
-        return Ok(());
+        Err(std::io::Error::other(format!(
+            "git {} failed",
+            args.join(" ")
+        )))?;
     }
 
-    let files = String::from_utf8_lossy(&output.stdout);
-    let rust_files: Vec<&str> = files.lines().filter(|line| line.ends_with(".rs")).collect();
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.ends_with(".rs"))
+        .map(str::to_string)
+        .collect())
+}
 
-    if !rust_files.is_empty() {
-        let mut cmd = tokio::process::Command::new("git");
+async fn restage(repository: Git<'_>, files: &[String], global: &crate::Global) -> Result<()> {
+    if !files.is_empty() {
+        let mut cmd = tokio::process::Command::from(repository.command());
         cmd.arg("add");
-        cmd.args(&rust_files);
+        cmd.args(files);
         cmd.status().await?;
 
         if global.is_verbose() {
-            aprintln!("{} Re-staged {} Rust files", p_b("Info:"), rust_files.len());
+            aprintln!("{} Re-staged {} Rust files", p_b("Info:"), files.len());
         }
     }
 
     Ok(())
 }
 
-/// Maximum allowed lines per Rust file
 const MAX_FILE_LINES: usize = 1000;
 
-/// File path with its line count (for violations)
 type FileLineCount = (String, usize);
 
-/// File path with the I/O error that occurred
 type FileError = (String, std::io::Error);
 
-/// Pure function: Find files that exceed the maximum line count.
-/// Separates business logic from I/O per Functional Core pattern.
 fn find_file_length_violations(
     file_paths: &[&str],
     max_lines: usize,
@@ -512,7 +543,6 @@ async fn run_file_length_check(global: &crate::Global) -> Result<bool> {
         aprintln!("{} {}", p_b("🔧"), p_b("Checking file lengths..."));
     }
 
-    // Find all .rs files in the workspace
     let output = tokio::process::Command::new("git")
         .args(["ls-files", "*.rs", "**/*.rs", ":(exclude)vendor/**"])
         .output()
@@ -528,7 +558,6 @@ async fn run_file_length_check(global: &crate::Global) -> Result<bool> {
 
     let (violations, errors) = find_file_length_violations(&file_paths, MAX_FILE_LINES);
 
-    // Log skipped files in verbose mode
     if global.is_verbose() {
         for (path, err) in &errors {
             aprintln!("{} Skipping {}: {}", p_y("⚠️"), path, err);
@@ -595,6 +624,48 @@ mod tests {
             summary(false, TestChoice::Skip),
             "Some checks failed. Tests skipped"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unstaged_hunk_is_never_staged() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let file = dir.join("b.rs");
+        git::tests::run(dir, &["init", "-q"]);
+        std::fs::write(
+            &file,
+            "one\nkeep\nkeep\nkeep\nkeep\nkeep\nkeep\nkeep\ntwo\n",
+        )
+        .unwrap();
+        git::tests::run(dir, &["add", "b.rs"]);
+        git::tests::run(dir, &["commit", "-qm", "base"]);
+        std::fs::write(
+            &file,
+            "STAGED\nkeep\nkeep\nkeep\nkeep\nkeep\nkeep\nkeep\ntwo\n",
+        )
+        .unwrap();
+        git::tests::run(dir, &["add", "b.rs"]);
+        std::fs::write(
+            &file,
+            "STAGED\nkeep\nkeep\nkeep\nkeep\nkeep\nkeep\nkeep\nUNSTAGED\n",
+        )
+        .unwrap();
+        let global = crate::Global {
+            silent: true,
+            verbose: false,
+        };
+
+        format_and_restage(
+            git::tests::isolated(dir),
+            tokio::process::Command::new("true"),
+            &global,
+        )
+        .await
+        .unwrap();
+
+        let staged = git::tests::run(dir, &["show", ":b.rs"]);
+        assert!(!staged.contains("UNSTAGED"), "staged content:\n{staged}");
+        assert!(staged.contains("STAGED"), "staged content:\n{staged}");
     }
 
     fn args_of(cmd: &tokio::process::Command) -> Vec<String> {

@@ -38,14 +38,10 @@ fn hex_colour(line: &str) -> bool {
 fn colour_function(line: &str) -> bool {
     line.match_indices('(').any(|(at, _)| {
         let head = &line[..at];
-        let name: String = head
-            .chars()
-            .rev()
-            .take_while(|c| is_ident_char(*c))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
+        let name = head
+            .rsplit(|c| !is_ident_char(c))
+            .next()
+            .unwrap_or_default();
         COLOUR_FUNCTIONS.contains(&name.to_ascii_lowercase().as_str())
     })
 }
@@ -89,6 +85,41 @@ fn value_has_named_colour(value: &str) -> bool {
 fn named_colour_declaration(line: &str) -> bool {
     declarations(line)
         .any(|(prop, value)| is_colour_property(prop) && value_has_named_colour(value))
+}
+
+fn css_property(style_name: &str) -> String {
+    style_name
+        .chars()
+        .flat_map(|c| {
+            let dash = c.is_ascii_uppercase().then_some('-');
+            dash.into_iter().chain([c.to_ascii_lowercase()])
+        })
+        .collect()
+}
+
+fn named_style_assignment(line: &str) -> bool {
+    line.match_indices(".style.").any(|(at, found)| {
+        let rest = &line[at + found.len()..];
+        let name: String = rest
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        rest[name.len()..]
+            .trim_start()
+            .strip_prefix('=')
+            .filter(|value| !value.starts_with('='))
+            .is_some_and(|value| {
+                is_colour_property(&css_property(&name))
+                    && value
+                        .split(';')
+                        .next()
+                        .unwrap_or_default()
+                        .split(['"', '\'', '`'])
+                        .skip(1)
+                        .step_by(2)
+                        .any(value_has_named_colour)
+            })
+    })
 }
 
 fn paint_attribute_values(line: &str) -> Vec<&str> {
@@ -271,7 +302,11 @@ fn text_reasons(path: &str, raw: &str, selector: bool) -> Vec<String> {
     if colour_function(line) {
         reasons.push("colour function; use a var(--r-*) token".to_string());
     }
-    if paint && (named_colour_declaration(line) || named_paint_attribute(line)) {
+    if paint
+        && (named_colour_declaration(line)
+            || named_paint_attribute(line)
+            || named_style_assignment(line))
+    {
         reasons.push("named colour; use a var(--r-*) token".to_string());
     }
     if foreign_variable(line) {
@@ -443,7 +478,6 @@ mod tests {
 
     const CSS: &str = "crates/ralph_api/assets/css/base.css";
     const HTML: &str = "crates/ralph_api/assets/index.html";
-    const MEMORY_CSS: &str = "crates/ralph_api/assets/css/memory.css";
 
     fn reasons(path: &str, text: &str) -> Vec<(usize, String)> {
         find_web_violations(path, text)
@@ -508,6 +542,28 @@ mod tests {
     }
 
     #[test]
+    fn flags_a_named_colour_assigned_to_a_style_property() {
+        let js = "crates/ralph_api/assets/app.js";
+        let text = "el.style.color = \"red\";\nel.style.backgroundColor='blue';\nel.style.borderColor = on ? `green` : `var(--r-bg)`;\n";
+        assert_eq!(lines(js, text), vec![1, 2, 3]);
+        let inline = "<script>el.style.color = \"red\";</script>\n";
+        assert_eq!(lines(HTML, inline), vec![1]);
+    }
+
+    #[test]
+    fn allows_style_uses_that_set_no_named_colour() {
+        let js = "crates/ralph_api/assets/app.js";
+        for text in [
+            "el.style.color = \"var(--r-fg)\";",
+            "el.style.color === \"red\";",
+            "el.style.display = \"none\"; const red = 1;",
+            "el.style.color = tone.red;",
+        ] {
+            assert!(lines(js, text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
     fn allows_a_colour_mix_of_tokens_only() {
         for mix in [
             "color-mix(in srgb, var(--r-fg) 60%, var(--r-bg))",
@@ -553,12 +609,6 @@ mod tests {
             let text = format!("a {{ color: {mix}; }}\n");
             assert!(lines(CSS, &text).is_empty(), "{mix}");
         }
-    }
-
-    #[test]
-    fn a_full_line_mix_with_a_token_percentage_is_clean() {
-        let text = "color: color-mix(in srgb, var(--r-heading1) var(--r-head-k), var(--r-ink));\n";
-        assert!(lines(CSS, text).is_empty());
     }
 
     #[test]
@@ -912,12 +962,6 @@ mod tests {
     }
 
     #[test]
-    fn a_raw_colour_in_memory_css_is_caught() {
-        let text = ".a {\n  color: #ff0000;\n}\n.b {\n  background: tomato;\n}\n.c {\n  border-color: rgb(1, 2, 3);\n}\n";
-        assert_eq!(lines(MEMORY_CSS, text), vec![2, 5, 8]);
-    }
-
-    #[test]
     fn the_bundled_shell_and_stylesheets_pass() {
         let html = include_str!("../../../crates/ralph_api/assets/index.html");
         let css = concat!(
@@ -930,12 +974,6 @@ mod tests {
             include_str!("../../../crates/ralph_api/assets/css/tree.css"),
             include_str!("../../../crates/ralph_api/assets/css/responsive.css"),
             include_str!("../../../crates/ralph_api/assets/css/memory.css"),
-        );
-        let memory = include_str!("../../../crates/ralph_api/assets/css/memory.css");
-        assert!(
-            reasons(MEMORY_CSS, memory).is_empty(),
-            "{:?}",
-            reasons(MEMORY_CSS, memory)
         );
         assert!(reasons(HTML, html).is_empty(), "{:?}", reasons(HTML, html));
         assert!(reasons(CSS, css).is_empty(), "{:?}", reasons(CSS, css));

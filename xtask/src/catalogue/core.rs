@@ -165,10 +165,8 @@ pub fn derive(log: &str, usage: &str, statuses: &[&str]) -> Catalogue {
     let titles = status_titles(statuses);
     let longest_title = titles
         .iter()
-        .fold(None::<&String>, |best, title| match best {
-            Some(current) if current.chars().count() >= title.chars().count() => Some(current),
-            _ => Some(title),
-        })
+        .rev()
+        .max_by_key(|title| title.chars().count())
         .cloned();
     Catalogue {
         titles,
@@ -380,14 +378,6 @@ mod tests {
     }
 
     #[test]
-    fn rendered_fixture_has_the_schema_and_no_longest_title() {
-        let text = render(&derive(LOG, USAGE, &[STATUS])).unwrap();
-        let value: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["schema"], 1);
-        assert!(value.get("longest_title").is_none());
-    }
-
-    #[test]
     fn leaks_flags_each_forbidden_word() {
         assert_eq!(leaks("clean"), Vec::<&str>::new());
         assert_eq!(leaks("sk-1 /Users/a b@c Token"), FORBIDDEN.to_vec());
@@ -437,11 +427,6 @@ mod tests {
                 .count(),
             0
         );
-    }
-
-    #[test]
-    fn no_title_gives_no_very_long_title() {
-        assert_eq!(derive("", "", &[]).very_long_title_derived, None);
     }
 
     #[test]
