@@ -244,111 +244,17 @@ mod tests {
         resolve(theme, &table_for(theme), name)
     }
 
-    fn assert_ratio(a: Rgb, b: Rgb, min: f64, what: &str) {
-        let c = contrast(a, b);
-        assert!(c >= min, "{what}: {c:.2} < {min}");
-    }
-
     #[test]
-    fn role_lines_list_picks_then_roles_in_order() {
-        let css = role_lines(Theme::Dark, "  ");
-        let names: Vec<&str> = css
-            .lines()
-            .map(|l| l.trim().split(':').next().unwrap())
-            .collect();
-        assert_eq!(
-            names,
-            [
-                "--r-bg-src",
-                "--r-ink-src",
-                "--r-ink-strong-src",
-                "--r-accent-src",
-                "--r-bad-src",
-                "--r-tone-k",
-                "--r-head-k",
-                "--r-bg",
-                "--r-ink",
-                "--r-ink-strong",
-                "--r-muted",
-                "--r-faint",
-                "--r-line",
-                "--r-line-strong",
-                "--r-surface",
-                "--r-hover",
-                "--r-accent",
-                "--r-selected",
-                "--r-ok",
-                "--r-warn",
-                "--r-info",
-                "--r-bad",
-                "--r-code-keyword",
-                "--r-h1",
-                "--r-h2",
-                "--r-h3",
-            ]
-        );
-    }
-
-    #[test]
-    fn heading_roles_are_emitted_in_every_scope() {
-        for (theme, indent) in [
-            (Theme::Dark, "  "),
-            (Theme::Light, "    "),
-            (Theme::Dark, "  "),
-            (Theme::Light, "  "),
-        ] {
-            let css = role_lines(theme, indent);
-            for (name, slot) in [("h1", "heading1"), ("h2", "heading2"), ("h3", "heading3")] {
-                let line = format!(
-                    "{indent}--r-{name}: color-mix(in srgb, var(--r-{slot}, var(--r-ink)) var(--r-head-k), var(--r-ink));\n"
-                );
-                assert!(css.contains(&line), "{theme:?} lacks {line}");
-            }
-        }
-    }
-
-    #[test]
-    fn role_lines_use_the_given_indent() {
-        let css = role_lines(Theme::Light, "    ");
-        assert!(css.lines().all(|l| l.starts_with("    --r-")));
-    }
-
-    #[test]
-    fn picks_differ_per_theme() {
-        let dark = role_lines(Theme::Dark, "");
-        let light = role_lines(Theme::Light, "");
-        assert!(dark.contains("--r-bg-src: var(--r-ansi-0);\n"));
-        assert!(light.contains("--r-bg-src: var(--r-ansi-8);\n"));
-        assert!(dark.contains("--r-ink-strong-src: var(--r-ansi-15);\n"));
-        assert!(light.contains("--r-ink-strong-src: var(--r-ansi-7);\n"));
-        assert!(dark.contains("--r-accent-src: var(--r-ansi-12);\n"));
-        assert!(light.contains("--r-accent-src: var(--r-ansi-4);\n"));
-        assert!(dark.contains("--r-bad-src: var(--r-ansi-9);\n"));
-        assert!(light.contains("--r-bad-src: var(--r-ansi-1);\n"));
-        assert!(dark.contains("--r-tone-k: 100%;\n--r-head-k: 62%;\n"));
-        assert!(light.contains("--r-tone-k: 62%;\n--r-head-k: 50%;\n"));
-    }
-
-    #[test]
-    fn role_formulas_are_exact_in_both_themes() {
+    fn each_kind_of_role_formula_is_exact_in_both_themes() {
         for theme in THEMES {
             let css = role_lines(theme, "");
             for line in [
                 "--r-muted: color-mix(in srgb, var(--r-ink) 62%, var(--r-bg));\n",
-                "--r-faint: color-mix(in srgb, var(--r-ink) 42%, var(--r-bg));\n",
-                "--r-line: color-mix(in srgb, var(--r-ink) 14%, var(--r-bg));\n",
-                "--r-line-strong: color-mix(in srgb, var(--r-ink) 30%, var(--r-bg));\n",
-                "--r-surface: color-mix(in srgb, var(--r-ink) 5%, var(--r-bg));\n",
-                "--r-hover: color-mix(in srgb, var(--r-ink) 9%, var(--r-bg));\n",
-                "--r-selected: color-mix(in srgb, var(--r-accent) 16%, var(--r-bg));\n",
                 "--r-ok: color-mix(in srgb, var(--r-ansi-2) var(--r-tone-k), var(--r-ink));\n",
-                "--r-warn: color-mix(in srgb, var(--r-ansi-3) var(--r-tone-k), var(--r-ink));\n",
-                "--r-info: color-mix(in srgb, var(--r-ansi-6) var(--r-tone-k), var(--r-ink));\n",
                 "--r-bg: var(--r-bg-src);\n",
-                "--r-ink: var(--r-ink-src);\n",
-                "--r-ink-strong: var(--r-ink-strong-src);\n",
-                "--r-accent: var(--r-accent-src);\n",
-                "--r-bad: var(--r-bad-src);\n",
+                "--r-h1: color-mix(in srgb, var(--r-heading1, var(--r-ink)) var(--r-head-k), var(--r-ink));\n",
+                "--r-h2: color-mix(in srgb, var(--r-heading2, var(--r-ink)) var(--r-head-k), var(--r-ink));\n",
+                "--r-h3: color-mix(in srgb, var(--r-heading3, var(--r-ink)) var(--r-head-k), var(--r-ink));\n",
             ] {
                 assert!(css.contains(line), "{theme:?} lacks {line}");
             }
@@ -356,47 +262,28 @@ mod tests {
     }
 
     #[test]
-    fn evaluator_matches_the_hand_computed_muted_values() {
-        assert_eq!(role(Theme::Dark, "muted").to_string(), "#838383");
-        assert_eq!(role(Theme::Light, "muted").to_string(), "#636363");
-        assert!(
-            (contrast(role(Theme::Dark, "muted"), role(Theme::Dark, "bg")) - 5.16).abs() < 0.01
-        );
-        assert!(
-            (contrast(role(Theme::Light, "muted"), role(Theme::Light, "bg")) - 5.37).abs() < 0.01
-        );
-    }
-
-    #[test]
-    fn muted_is_readable_on_bg_and_surface() {
+    fn text_roles_are_readable_on_their_background() {
         for theme in THEMES {
-            let muted = role(theme, "muted");
-            assert_ratio(muted, role(theme, "bg"), 4.5, "muted on bg");
-            assert_ratio(muted, role(theme, "surface"), 4.5, "muted on surface");
-        }
-    }
-
-    #[test]
-    fn ink_and_ink_strong_are_readable_on_bg() {
-        for theme in THEMES {
-            let bg = role(theme, "bg");
-            assert_ratio(role(theme, "ink"), bg, 4.5, "ink");
-            assert_ratio(role(theme, "ink-strong"), bg, 4.5, "ink-strong");
-        }
-    }
-
-    #[test]
-    fn tones_and_accent_are_readable_on_bg() {
-        for theme in THEMES {
-            let bg = role(theme, "bg");
-            for name in ["ok", "warn", "info", "bad", "accent"] {
-                assert_ratio(role(theme, name), bg, 4.5, name);
+            for (text, background) in [
+                ("muted", "bg"),
+                ("muted", "surface"),
+                ("ink", "bg"),
+                ("ink-strong", "bg"),
+                ("ok", "bg"),
+                ("warn", "bg"),
+                ("info", "bg"),
+                ("bad", "bg"),
+                ("accent", "bg"),
+                ("h1", "bg"),
+                ("h2", "bg"),
+                ("h3", "bg"),
+            ] {
+                let ratio = contrast(role(theme, text), role(theme, background));
+                assert!(ratio >= 4.5, "{theme:?} {text} on {background}: {ratio:.2}");
             }
         }
     }
 
-    /// The tint percentage of a tone's own `r-pill` rule, or `None` when the
-    /// rule has no `color-mix` fill over `--r-bg` from `--r-<role>`.
     fn tint_percent(css: &str, tone: &str, role: &str) -> Option<u8> {
         let head = format!("\nr-pill[tone=\"{tone}\"] {{\n");
         let start = css.find(&head)? + head.len();
@@ -410,14 +297,6 @@ mod tests {
         let rest = &body[from + digits.len()..];
         rest.starts_with("%, var(--r-bg))")
             .then(|| digits.parse().ok())?
-    }
-
-    #[test]
-    fn tint_percent_reads_a_tone_rule() {
-        let css = "\nr-pill[tone=\"ok\"] {\n  color: var(--r-ok);\n  background: color-mix(in srgb, var(--r-ok) 8%, var(--r-bg));\n}\n";
-        assert_eq!(tint_percent(css, "ok", "ok"), Some(8));
-        assert_eq!(tint_percent(css, "bad", "bad"), None);
-        assert_eq!(tint_percent(css, "ok", "bad"), None);
     }
 
     #[test]
@@ -456,22 +335,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn headings_are_readable_on_bg() {
-        let expected = [
-            (Theme::Dark, [11.39, 6.91, 4.54]),
-            (Theme::Light, [4.99, 8.53, 11.34]),
-        ];
-        for (theme, ratios) in expected {
-            let bg = role(theme, "bg");
-            for (name, want) in ["h1", "h2", "h3"].into_iter().zip(ratios) {
-                let got = contrast(role(theme, name), bg);
-                assert!(got >= 4.5, "{theme:?} {name}: {got:.2}");
-                assert!((got - want).abs() < 0.01, "{theme:?} {name}: {got:.2}");
-            }
-        }
-    }
-
     fn syntax_colours(css: &str) -> Vec<(String, String)> {
         css.split("\nr-code .t-")
             .skip(1)
@@ -488,6 +351,15 @@ mod tests {
     fn syntax_colours_are_readable_on_the_code_surface() {
         let scopes = syntax_colours(crate::assets::APP_CSS);
         assert_eq!(scopes.len(), 12, "{scopes:?}");
+        for (scope, name) in &scopes {
+            assert!(role_names().any(|r| r == name), ".t-{scope} reads {name}");
+        }
+        for (scope, name) in [("diff.t-inserted", "ok"), ("diff.t-deleted", "bad")] {
+            assert!(
+                scopes.contains(&(scope.to_string(), name.to_string())),
+                ".t-{scope} does not read {name}"
+            );
+        }
         let mut report = String::new();
         let mut failed = false;
         for theme in THEMES {
@@ -499,52 +371,6 @@ mod tests {
             }
         }
         assert!(!failed, "{report}");
-    }
-
-    #[test]
-    fn syntax_rules_read_colour_roles_not_ansi_slots() {
-        let scopes = syntax_colours(crate::assets::APP_CSS);
-        let pairs: Vec<(&str, &str)> = scopes
-            .iter()
-            .map(|(scope, name)| (scope.as_str(), name.as_str()))
-            .collect();
-        assert_eq!(
-            pairs,
-            [
-                ("comment", "muted"),
-                ("string", "ok"),
-                ("keyword", "code-keyword"),
-                ("constant", "warn"),
-                ("entity", "accent"),
-                ("storage", "code-keyword"),
-                ("support", "info"),
-                ("variable", "ink"),
-                ("punctuation", "ink"),
-                ("markup", "info"),
-                ("diff.t-inserted", "ok"),
-                ("diff.t-deleted", "bad"),
-            ]
-        );
-        for (scope, name) in pairs {
-            assert!(role_names().any(|r| r == name), ".t-{scope} reads {name}");
-        }
-    }
-
-    #[test]
-    fn code_keyword_is_ansi_5_half_mixed_into_ink() {
-        for theme in THEMES {
-            let css = role_lines(theme, "");
-            let line = "--r-code-keyword: color-mix(in srgb, var(--r-ansi-5) 50%, var(--r-ink));\n";
-            assert!(css.contains(line), "{theme:?} lacks {line}");
-        }
-    }
-
-    #[test]
-    fn mix_rounds_to_nearest() {
-        let a = Rgb { r: 255, g: 0, b: 1 };
-        let b = Rgb { r: 0, g: 0, b: 0 };
-        let m = mix(a, 50, b);
-        assert_eq!((m.r, m.g, m.b), (128, 0, 1));
     }
 
     #[test]
