@@ -1,3 +1,4 @@
+use super::deliver::run_tour;
 use super::idle::lock;
 use super::{Flow, Loss, Refused, RemoteSession};
 use crate::ansi::{DIM, RESET};
@@ -465,6 +466,11 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
         Route::Rerender(n) => run_rerender(remote, n),
         Route::View(args) => run_view(remote, args),
         Route::Diff(DiffArgs::Target(target)) => run_diff(remote, target),
+        Route::Tour(Some(worker)) => run_tour(remote, &worker),
+        Route::Tour(None) => {
+            remote.printer.line(&"Usage: /tour worker <id>");
+            Ok(Flow::Continue)
+        }
         Route::Diff(DiffArgs::Usage(usage)) => {
             remote.printer.line(&usage);
             Ok(Flow::Continue)
@@ -479,12 +485,15 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
 
 #[cfg(test)]
 mod tests {
+    use super::super::deliver::tour_with;
     use super::super::handle;
     use super::super::printer::Printer;
     use super::super::tests::pair_session;
     use super::*;
+    use ralph_core::cancel::CancelToken;
     use ralph_core::serve_remote::{BlobChunk, RemotePath};
-    use ralph_server::chat::serve_proto::encode_frame;
+    use ralph_core::worker::WorkerId;
+    use ralph_server::chat::serve_proto::{encode_frame, TourEnding};
     use ralph_server::config::theme::RoleTheme;
     use ralph_server::config::AgentTheme;
     use std::collections::BTreeMap;
@@ -568,5 +577,372 @@ mod tests {
             "remote /view used agent palette colours: {output:?}"
         );
         assert_eq!(output, expected_reply);
+    }
+
+    fn tour_bundle(brief: ralph_core::tour::BriefNotice) -> String {
+        let card = |title: &str| {
+            serde_json::json!({
+                "title": title, "passage": "The release thread needed the new text.",
+                "path": "file.txt", "hunk": 1,
+                "before": {"first": 1, "lines": ["base\n"]},
+                "after": {"first": 1, "lines": ["changed\n"]}
+            })
+        };
+        let story = serde_json::json!({
+            "setup": card("The old text"),
+            "middle": [card("One"), card("Two"), card("Three")],
+            "conclusion": {
+                "card": card("The new text"), "now": "The file is updated.",
+                "tests": "unknown", "gap": "No test ran.", "risk": "Low."
+            }
+        });
+        let evidence = ralph_core::tour::Evidence {
+            before: "1".repeat(40),
+            after: "2".repeat(40),
+            files: vec![ralph_core::tour::SourceFile {
+                path: "file.txt".into(),
+                before: Some("base\n".into()),
+                after: Some("changed\n".into()),
+            }],
+            logs: Vec::new(),
+            brief,
+        };
+        ralph_core::tour::check(&story.to_string(), &evidence)
+            .unwrap()
+            .encode()
+    }
+
+    fn tour_started(tools: bool) -> ServerMsg {
+        ServerMsg::TourStarted {
+            harness: "codex".into(),
+            model: "gpt-6".into(),
+            tools,
+        }
+    }
+
+    const TOUR_USAGE: &str = "codex · gpt-6 · 100 in · 20 out · no price";
+
+    fn tour_done() -> ServerMsg {
+        ServerMsg::TourDone {
+            usage: TOUR_USAGE.into(),
+            notices: vec!["Worker has moved on since 22222222.".into()],
+        }
+    }
+
+    fn chunked(text: &str) -> Vec<ServerMsg> {
+        ralph_core::serve_remote::chunk_utf8(text)
+            .into_iter()
+            .map(ServerMsg::BlobChunk)
+            .collect()
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum CtrlC {
+        Never,
+        BeforeReply,
+        OnUsage,
+    }
+
+    struct CtrlCOnUsage(Recorder, CancelToken);
+
+    impl Printer for CtrlCOnUsage {
+        fn line(&self, text: &dyn fmt::Display) {
+            self.0.line(text);
+            if text.to_string().contains(TOUR_USAGE) {
+                self.1.cancel();
+            }
+        }
+
+        fn text(&self, text: &dyn fmt::Display) {
+            self.0.text(text);
+            if text.to_string().contains(TOUR_USAGE) {
+                self.1.cancel();
+            }
+        }
+    }
+
+    struct Toured {
+        output: String,
+        sent: Vec<ClientMsg>,
+        played: Vec<(String, Vec<String>)>,
+    }
+
+    fn tour_against(frames: &[ServerMsg], ctrl_c: CtrlC, ready: Result<(), String>) -> Toured {
+        use std::io::Read;
+        let (mut session, mut server) = pair_session(Duration::from_millis(10));
+        let captured = Arc::new(Mutex::new(String::new()));
+        let recorder = Recorder(Arc::clone(&captured));
+        let cancel = CancelToken::default();
+        session.printer = match ctrl_c {
+            CtrlC::OnUsage => Arc::new(CtrlCOnUsage(recorder, cancel.clone())),
+            CtrlC::Never | CtrlC::BeforeReply => Arc::new(recorder),
+        };
+        for frame in frames {
+            server.write_all(encode_frame(1, frame).as_bytes()).unwrap();
+        }
+        server.shutdown(Shutdown::Write).unwrap();
+        if ctrl_c == CtrlC::BeforeReply {
+            cancel.cancel();
+        }
+        let mut played = Vec::new();
+        let mut early = server.try_clone().unwrap();
+        let flow = tour_with(
+            &session,
+            &WorkerId::parse("w1").unwrap(),
+            &cancel,
+            || {
+                early.set_nonblocking(true).unwrap();
+                let read = early.read(&mut [0; 1]);
+                assert_eq!(
+                    read.unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock,
+                    "the request was sent before the client checks"
+                );
+                early.set_nonblocking(false).unwrap();
+                ready
+            },
+            |(), checked, notices| {
+                played.push((checked.encode(), notices.to_vec()));
+                Ok(())
+            },
+        );
+        assert_eq!(flow.unwrap(), Flow::Continue);
+        drop(session);
+        let mut raw = String::new();
+        server.read_to_string(&mut raw).unwrap();
+        let sent = raw
+            .lines()
+            .map(|line| {
+                ralph_server::chat::serve_proto::decode_frame(line)
+                    .unwrap()
+                    .body
+            })
+            .collect();
+        let output = captured.lock().unwrap().clone();
+        Toured {
+            output,
+            sent,
+            played,
+        }
+    }
+
+    fn tour_request() -> ClientMsg {
+        ClientMsg::Tour {
+            thread: None,
+            worker: WorkerId::parse("w1").unwrap(),
+        }
+    }
+
+    #[test]
+    fn connected_player_keeps_quote_notice_with_skipped_plan() {
+        let bundle = tour_bundle(ralph_core::tour::BriefNotice::Unsafe);
+        let mut frames = vec![tour_started(false)];
+        frames.extend(chunked(&bundle));
+        frames.push(tour_done());
+        let toured = tour_against(&frames, CtrlC::Never, Ok(()));
+        assert_eq!(toured.played.len(), 1, "{}", toured.output);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("player.lua"),
+            include_str!("../tour/player.lua"),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("bundle.json"), &toured.played[0].0).unwrap();
+        let driver = r#"
+vim.o.columns = 80
+vim.o.lines = 24
+vim.o.laststatus = 0
+vim.o.cmdheight = 0
+vim.api.nvim_set_current_buf(vim.api.nvim_create_buf(false, true))
+local buf = vim.api.nvim_get_current_buf()
+local job = vim.fn.jobstart({vim.v.progpath, '--clean', '-n', '-i', 'NONE', '-u', './player.lua', '--cmd', [[lua _G.tour_bundle=vim.json.decode(table.concat(vim.fn.readfile('bundle.json','b'),'\n'))]]}, {term=true})
+assert(job > 0)
+local function screen() return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n') end
+for _, text in ipairs({'The old text', 'Quotes checked against git. The explanation was not checked.', 'Plan skipped because its path was unsafe.'}) do
+  assert(vim.wait(5000, function() return screen():find(text, 1, true) ~= nil end, 10), 'missing ' .. text .. '\n' .. screen())
+end
+vim.fn.jobstop(job)
+vim.cmd('qa!')
+"#;
+        std::fs::write(dir.path().join("driver.lua"), driver).unwrap();
+        let output = std::process::Command::new("nvim")
+            .args(["--clean", "-n", "-i", "NONE", "-l", "driver.lua"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn serve_tool_warning_reaches_client() {
+        for (tools, line) in [
+            (
+                true,
+                "Writing tour with codex · gpt-6… Tools may be available.\n",
+            ),
+            (false, "Writing tour with codex · gpt-6…\n"),
+        ] {
+            let toured = tour_against(&[tour_started(tools)], CtrlC::Never, Ok(()));
+            assert!(toured.output.contains(line), "{:?}", toured.output);
+        }
+    }
+
+    #[test]
+    fn client_preflight_precedes_request() {
+        let bundle = tour_bundle(ralph_core::tour::BriefNotice::Used);
+        let mut frames = vec![tour_started(false)];
+        frames.extend(chunked(&bundle));
+        frames.push(tour_done());
+        let refused = tour_against(&frames, CtrlC::Never, Err("Neovim is missing".into()));
+        assert_eq!(refused.sent, []);
+        assert!(refused.played.is_empty());
+        assert_eq!(
+            refused.output,
+            "Tour failed: Neovim is missing Use /diff worker w1.\n"
+        );
+        let ready = tour_against(&frames, CtrlC::Never, Ok(()));
+        assert_eq!(ready.sent, [tour_request()]);
+        assert_eq!(ready.played.len(), 1);
+    }
+
+    #[test]
+    fn remote_missing_plan_plays_without_checkout() {
+        let bundle = tour_bundle(ralph_core::tour::BriefNotice::Missing);
+        let mut frames = vec![tour_started(false)];
+        frames.extend(chunked(&bundle));
+        frames.push(tour_done());
+        let toured = tour_against(&frames, CtrlC::Never, Ok(()));
+        assert_eq!(
+            toured.played,
+            [(bundle, vec!["Worker has moved on since 22222222.".into()])]
+        );
+        assert_eq!(toured.sent, [tour_request()]);
+        assert!(toured.output.contains(TOUR_USAGE), "{:?}", toured.output);
+    }
+
+    #[test]
+    fn lost_tour_is_never_reissued() {
+        let bundle = tour_bundle(ralph_core::tour::BriefNotice::Used);
+        let mut cut = vec![tour_started(false)];
+        cut.extend(chunked(&bundle));
+        for frames in [Vec::new(), vec![tour_started(false)], cut] {
+            let toured = tour_against(&frames, CtrlC::Never, Ok(()));
+            assert_eq!(toured.sent, [tour_request()]);
+            assert!(toured.played.is_empty());
+            for text in [
+                "A charge may apply",
+                "not sent again",
+                "Use /diff worker w1.",
+            ] {
+                assert!(toured.output.contains(text), "{:?}", toured.output);
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_bundle_never_opens() {
+        let bundle = tour_bundle(ralph_core::tour::BriefNotice::Used);
+        let mut frames = vec![tour_started(false)];
+        frames.extend(chunked(&bundle[..bundle.len() / 2]));
+        frames.push(tour_done());
+        let toured = tour_against(&frames, CtrlC::Never, Ok(()));
+        assert!(toured.played.is_empty());
+        for text in [TOUR_USAGE, "Tour from codex failed", "A charge may apply"] {
+            assert!(toured.output.contains(text), "{:?}", toured.output);
+        }
+        assert_eq!(toured.sent, [tour_request()]);
+    }
+
+    #[test]
+    fn ctrl_c_asks_serve_to_stop_once() {
+        let frames = [
+            tour_started(false),
+            ServerMsg::TourStopped(TourEnding::CancelledAfterWriter {
+                usage: TOUR_USAGE.into(),
+            }),
+        ];
+        let toured = tour_against(&frames, CtrlC::BeforeReply, Ok(()));
+        assert_eq!(toured.sent, [tour_request(), ClientMsg::HoldEnd]);
+        assert!(toured.played.is_empty());
+        assert!(
+            toured.output.ends_with(&format!(
+                "{TOUR_USAGE}\nTour cancelled. A charge may apply. Use /diff worker w1.\n"
+            )),
+            "{:?}",
+            toured.output
+        );
+    }
+
+    #[test]
+    fn early_cancel_says_no_charge_and_never_failed() {
+        let frames = [ServerMsg::TourStopped(TourEnding::CancelledBeforeWriter)];
+        let toured = tour_against(&frames, CtrlC::BeforeReply, Ok(()));
+        assert!(toured.played.is_empty());
+        assert_eq!(
+            toured.output,
+            "Tour cancelled before the writer started. No charge applies. Use /diff worker w1.\n"
+        );
+    }
+
+    #[test]
+    fn failed_tour_says_failed_after_its_usage() {
+        let frames = [
+            tour_started(false),
+            ServerMsg::TourStopped(TourEnding::Failed {
+                message: "bad story".into(),
+                usage: Some(TOUR_USAGE.into()),
+            }),
+        ];
+        let toured = tour_against(&frames, CtrlC::Never, Ok(()));
+        assert!(toured.played.is_empty());
+        assert!(
+            toured.output.ends_with(&format!(
+                "{TOUR_USAGE}\nTour failed: bad story Use /diff worker w1.\n"
+            )),
+            "{:?}",
+            toured.output
+        );
+    }
+
+    fn assert_finished_tour_stays_closed(ctrl_c: CtrlC) {
+        let bundle = tour_bundle(ralph_core::tour::BriefNotice::Used);
+        let mut frames = vec![tour_started(false)];
+        frames.extend(chunked(&bundle));
+        frames.push(tour_done());
+        let toured = tour_against(&frames, ctrl_c, Ok(()));
+        assert!(toured.played.is_empty(), "played: {:?}", toured.output);
+        assert!(
+            toured.output.ends_with(&format!(
+                "{TOUR_USAGE}\nTour cancelled. A charge may apply. Use /diff worker w1.\n"
+            )),
+            "{:?}",
+            toured.output
+        );
+    }
+
+    #[test]
+    fn ctrl_c_after_the_story_arrives_never_plays() {
+        assert_finished_tour_stays_closed(CtrlC::OnUsage);
+    }
+
+    #[test]
+    fn ctrl_c_that_serve_misses_never_plays() {
+        assert_finished_tour_stays_closed(CtrlC::BeforeReply);
+    }
+
+    #[test]
+    fn connected_tour_without_a_worker_shows_usage() {
+        let (mut session, _server) = pair_session(Duration::from_millis(10));
+        let captured = Arc::new(Mutex::new(String::new()));
+        session.printer = Arc::new(Recorder(Arc::clone(&captured)));
+        assert_eq!(handle(&session, "/tour").unwrap(), Flow::Continue);
+        assert_eq!(
+            captured.lock().unwrap().as_str(),
+            "Usage: /tour worker <id>\n"
+        );
     }
 }

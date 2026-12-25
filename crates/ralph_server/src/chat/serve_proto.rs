@@ -43,7 +43,7 @@ pub use remote::{AttachmentMsg, EditOutcome, HistoryOp, MuteOp, SessionMeta};
 pub use stage::{StageForm, StageReply};
 pub use steer::{SteerRefused, SteerTo};
 
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope<B> {
@@ -273,6 +273,10 @@ pub enum ClientMsg {
         thread: Option<ThreadRef>,
         target: DiffTarget,
     },
+    Tour {
+        thread: Option<ThreadRef>,
+        worker: WorkerId,
+    },
     View {
         thread: Option<ThreadRef>,
         path: ViewPath,
@@ -440,6 +444,19 @@ pub enum CaughtUp {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ending", rename_all = "snake_case")]
+pub enum TourEnding {
+    Failed {
+        message: String,
+        usage: Option<String>,
+    },
+    CancelledBeforeWriter,
+    CancelledAfterWriter {
+        usage: String,
+    },
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
@@ -575,6 +592,16 @@ pub enum ServerMsg {
         note: Option<String>,
         empty: bool,
     },
+    TourStarted {
+        harness: String,
+        model: String,
+        tools: bool,
+    },
+    TourDone {
+        usage: String,
+        notices: Vec<String>,
+    },
+    TourStopped(TourEnding),
     ViewDone {
         shown: RemotePath,
         base_dir: RemotePath,

@@ -17,6 +17,7 @@ use super::recording::{end_turn, watch};
 use super::remote_ops;
 use super::send_it::{run, Shown};
 use super::sink::SocketSink;
+use super::tour::run_tour;
 use super::turn_end::finish;
 use super::{drive, step, Host, POISONED};
 use crate::chat::thread::ServeLive;
@@ -173,6 +174,7 @@ fn converse(
         let reach = held_reach(&action, |target| {
             resolve_target(&host.store_dir, target, &attached).ok()
         });
+        let _touring = matches!(action, Action::Tour { .. }).then(|| host.tours.enter());
         let reply = match action {
             Action::Shutdown => {
                 host.stop.store(true, Ordering::SeqCst);
@@ -391,6 +393,17 @@ fn converse(
             Action::Diff { thread: t, target } => try_session(host, t.as_ref(), &attached, |k| {
                 run_diff(host, k, target, id, writer)
             })?,
+            Action::Tour { thread: t, worker } => {
+                let mut wire = Wire {
+                    id,
+                    reader: &mut reader,
+                    writer,
+                    timeout: host.liveness.timeout,
+                };
+                try_session(host, t.as_ref(), &attached, |k| {
+                    run_tour(host, k, &worker, &mut wire)
+                })?
+            }
             Action::View { thread: t, path } => try_session(host, t.as_ref(), &attached, |k| {
                 run_view(host, k, &path, id, writer)
             })?,
