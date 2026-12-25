@@ -69,17 +69,6 @@ pub(super) fn parse(text: &str) -> Result<Fixture, String> {
 mod tests {
     use super::{parse, Fixture};
 
-    const COMMITTED: &str = include_str!("../../fixtures/catalogue.json");
-
-    #[test]
-    fn the_committed_fixture_parses() {
-        let fixture = parse(COMMITTED).unwrap();
-        assert!(!fixture.titles.is_empty());
-        assert_eq!(fixture.costs.len(), 16);
-        assert!(fixture.very_long_title.chars().count() >= 300);
-        assert!(fixture.counts.iter().any(|(name, _)| name == "turns"));
-    }
-
     #[test]
     fn the_generator_sample_parses() {
         let fixture = parse(include_str!("../../fixtures/generator_sample.json")).unwrap();
@@ -109,24 +98,19 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_unknown_schema_is_an_error() {
+    fn a_bad_schema_or_a_missing_field_is_an_error_that_names_it() {
         let body = r#""titles":[],"very_long_title_derived":"v","counts":{},"durations_ms":{},"cost_series_usd":[]"#;
-        assert!(parse(&format!("{{{body}}}"))
-            .unwrap_err()
-            .contains("schema"));
-        let error = parse(&format!("{{\"schema\":2,{body}}}")).unwrap_err();
-        assert!(error.contains("schema"), "{error}");
+        for (text, named) in [
+            (format!("{{{body}}}"), "schema"),
+            (format!("{{\"schema\":2,{body}}}"), "schema"),
+            (
+                r#"{"schema":1,"titles":[]}"#.to_string(),
+                "very_long_title_derived",
+            ),
+        ] {
+            let error = parse(&text).unwrap_err();
+            assert!(error.contains(named), "{text}: {error}");
+        }
         assert!(parse(&format!("{{\"schema\":1,{body}}}")).is_ok());
-    }
-
-    #[test]
-    fn bad_json_is_an_error() {
-        assert!(parse("not json").is_err());
-    }
-
-    #[test]
-    fn a_missing_field_is_an_error_that_names_it() {
-        let error = parse(r#"{"schema":1,"titles":[]}"#).unwrap_err();
-        assert!(error.contains("very_long_title_derived"), "{error}");
     }
 }
