@@ -34,10 +34,20 @@ impl std::fmt::Display for TourError {
     }
 }
 
+fn finish_sentence(mut text: String) -> String {
+    if !text.ends_with(['.', '!', '?']) {
+        text.push('.');
+    }
+    text
+}
+
 pub(crate) fn closing_line(error: &TourError, worker: &WorkerId) -> String {
     match error {
         TourError::Failed(message) if message.contains("/diff worker") => error.to_string(),
-        _ => format!("{error} Use /diff worker {worker}."),
+        _ => {
+            let message = finish_sentence(error.to_string());
+            format!("{message} Use /diff worker {worker}.")
+        }
     }
 }
 
@@ -185,8 +195,9 @@ fn run_with<R: Into<Written>>(
 pub(crate) fn charged(error: TourError, harness: &str) -> TourError {
     match error {
         TourError::Failed(message) if !message.contains("A charge may apply") => {
+            let message = finish_sentence(message);
             TourError::Failed(format!(
-                "Tour from {harness} failed during validation or playback: {message}. A charge may apply"
+                "Tour from {harness} failed during validation or playback: {message} A charge may apply."
             ))
         }
         error => error,

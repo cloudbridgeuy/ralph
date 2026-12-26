@@ -46,7 +46,7 @@ pub enum BriefNotice {
     UsedBeforeLoss,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Span {
     first: NonZeroUsize,
@@ -66,6 +66,26 @@ struct Card {
     after: Option<Span>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriterRange {
+    first: usize,
+    last: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriterCard {
+    title: String,
+    passage: String,
+    path: String,
+    hunk: NonZeroUsize,
+    #[serde(deserialize_with = "required_option")]
+    before: Option<WriterRange>,
+    #[serde(deserialize_with = "required_option")]
+    after: Option<WriterRange>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Unknown {
@@ -77,12 +97,13 @@ enum Unknown {
 enum Tests {
     Unknown(Unknown),
     Observed(Vec<u32>),
+    Invalid(serde_json::Value),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Conclusion {
-    card: Card,
+struct Conclusion<C> {
+    card: C,
     now: String,
     tests: Tests,
     gap: String,
@@ -91,10 +112,10 @@ struct Conclusion {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Story {
-    setup: Card,
-    middle: Vec<Card>,
-    conclusion: Conclusion,
+struct Story<C> {
+    setup: C,
+    middle: Vec<C>,
+    conclusion: Conclusion<C>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,7 +126,7 @@ pub struct CheckedBundle {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wire {
-    story: Story,
+    story: Story<Card>,
     evidence: Evidence,
 }
 
@@ -132,6 +153,14 @@ fn reject(message: impl Into<String>) -> Rejection {
     Rejection(message.into())
 }
 
+fn safe_diagnostic(message: &str) -> String {
+    message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect()
+}
+
 fn text_ok(text: &str) -> bool {
     !text.trim().is_empty() && !text.chars().any(char::is_control)
 }
@@ -148,29 +177,150 @@ fn bounded(text: &str, limit: usize) -> bool {
     text_ok(text) && text.chars().count() <= limit
 }
 
-fn span_ok(span: &Option<Span>, source: &str, range: std::ops::Range<usize>) -> bool {
-    match span {
-        None => range.is_empty(),
-        Some(span) => {
-            let start = span.first.get() - 1;
-            let Some(end) = start.checked_add(span.lines.len()) else {
-                return false;
-            };
-            if span.lines.is_empty() || start < range.start || end > range.end {
-                return false;
-            }
-            let lines: Vec<_> = source.split_inclusive('\n').collect();
-            lines.get(start..end).is_some_and(|actual| {
-                actual
-                    .iter()
-                    .zip(&span.lines)
-                    .all(|(left, right)| *left == right)
-            })
+fn checked_range(span: Option<&Span>) -> Result<Option<WriterRange>, Rejection> {
+    span.map(|span| {
+        let last = span
+            .lines
+            .len()
+            .checked_sub(1)
+            .and_then(|length| span.first.get().checked_add(length))
+            .ok_or_else(|| reject("invalid checked range"))?;
+        Ok(WriterRange {
+            first: span.first.get(),
+            last,
+        })
+    })
+    .transpose()
+}
+
+#[derive(Clone, Copy)]
+struct CardContext {
+    index: usize,
+    hunk: NonZeroUsize,
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Before,
+    After,
+}
+
+impl Side {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
         }
     }
 }
 
-fn validate(story: &Story, evidence: &Evidence) -> Result<(), Rejection> {
+fn hydrate_span(
+    span: Option<WriterRange>,
+    source: &str,
+    change: std::ops::Range<usize>,
+    side: Side,
+    card: CardContext,
+) -> Result<Option<Span>, Rejection> {
+    let CardContext { index, hunk } = card;
+    let side = side.name();
+    let Some(span) = span else {
+        return if change.is_empty() {
+            Ok(None)
+        } else {
+            Err(reject(format!(
+                "card {index}: {side} is null for a nonempty change"
+            )))
+        };
+    };
+    if change.is_empty() {
+        return Err(reject(format!(
+            "card {index}: {side} range supplied for an empty change"
+        )));
+    }
+    if span.first > span.last {
+        return Err(reject(format!(
+            "card {index}: {side} lines {}-{} are reversed",
+            span.first, span.last
+        )));
+    }
+    if span.first == 0 || span.first - 1 < change.start || span.last > change.end {
+        return Err(reject(format!(
+            "card {index}: {side} lines {}-{} are outside change {hunk} ({}-{})",
+            span.first,
+            span.last,
+            change.start + 1,
+            change.end
+        )));
+    }
+    let lines: Vec<_> = source.split_inclusive('\n').collect();
+    let selected = lines
+        .get(span.first - 1..span.last)
+        .ok_or_else(|| reject(format!("card {index}: invalid {side} range")))?;
+    let first = NonZeroUsize::new(span.first)
+        .ok_or_else(|| reject(format!("card {index}: invalid {side} range")))?;
+    Ok(Some(Span {
+        first,
+        lines: selected.iter().map(|line| (*line).to_owned()).collect(),
+    }))
+}
+
+fn hydrate(
+    card: WriterCard,
+    evidence: &Evidence,
+    titles: &mut HashSet<String>,
+    index: usize,
+) -> Result<Card, Rejection> {
+    for (name, text, limit) in [("title", &card.title, 100), ("passage", &card.passage, 600)] {
+        if text.trim().is_empty() {
+            return Err(reject(format!(
+                "card {index}: {name} is empty (limit {limit} characters)"
+            )));
+        }
+        if text.chars().any(char::is_control) {
+            return Err(reject(format!(
+                "card {index}: {name} contains control characters"
+            )));
+        }
+        if text.chars().count() > limit {
+            return Err(reject(format!(
+                "card {index}: {name} exceeds {limit} characters"
+            )));
+        }
+    }
+    if !titles.insert(card.title.clone()) {
+        return Err(reject(format!("card {index}: duplicate title")));
+    }
+    let file = evidence
+        .files
+        .iter()
+        .find(|file| file.path == card.path)
+        .ok_or_else(|| reject(format!("card {index}: unknown path")))?;
+    let before = file.before.as_deref().unwrap_or("");
+    let after = file.after.as_deref().unwrap_or("");
+    let diff = TextDiff::from_lines(before, after);
+    let op = diff
+        .ops()
+        .iter()
+        .filter(|op| op.tag() != DiffTag::Equal)
+        .nth(card.hunk.get() - 1)
+        .ok_or_else(|| reject(format!("card {index}: unknown change {}", card.hunk)))?;
+    let context = CardContext {
+        index,
+        hunk: card.hunk,
+    };
+    let before = hydrate_span(card.before, before, op.old_range(), Side::Before, context)?;
+    let after = hydrate_span(card.after, after, op.new_range(), Side::After, context)?;
+    Ok(Card {
+        title: card.title,
+        passage: card.passage,
+        path: card.path,
+        hunk: card.hunk,
+        before,
+        after,
+    })
+}
+
+fn validate_metadata<C>(story: &Story<C>, evidence: &Evidence) -> Result<(), Rejection> {
     if !text_ok(&evidence.before) || !text_ok(&evidence.after) || evidence.files.is_empty() {
         return Err(reject("invalid evidence"));
     }
@@ -187,12 +337,23 @@ fn validate(story: &Story, evidence: &Evidence) -> Result<(), Rejection> {
             return Err(reject("invalid source file"));
         }
     }
-    if !(3..=10).contains(&story.middle.len())
-        || !bounded(&story.conclusion.now, 600)
-        || !bounded(&story.conclusion.gap, 600)
-        || !bounded(&story.conclusion.risk, 600)
-    {
-        return Err(reject("invalid story"));
+    if !(3..=10).contains(&story.middle.len()) {
+        return Err(reject(format!(
+            "expected 3-10 middle cards, got {}",
+            story.middle.len()
+        )));
+    }
+    let index = story.middle.len() + 2;
+    for (name, text) in [
+        ("now", &story.conclusion.now),
+        ("gap", &story.conclusion.gap),
+        ("risk", &story.conclusion.risk),
+    ] {
+        if !bounded(text, 600) {
+            return Err(reject(format!(
+                "card {index}: invalid {name} (limit 600 characters)"
+            )));
+        }
     }
     let mut log_ids = HashSet::new();
     for log in &evidence.logs {
@@ -203,42 +364,34 @@ fn validate(story: &Story, evidence: &Evidence) -> Result<(), Rejection> {
     match &story.conclusion.tests {
         Tests::Unknown(Unknown::Unknown) => {}
         Tests::Observed(ids) if !ids.is_empty() && ids.iter().all(|id| log_ids.contains(id)) => {}
-        _ => return Err(reject("invalid test evidence")),
+        _ => return Err(reject(format!("card {index}: invalid tests"))),
     }
+    Ok(())
+}
+
+fn validate_cards(story: &Story<Card>, evidence: &Evidence) -> Result<(), Rejection> {
     let mut titles = HashSet::new();
     for (index, card) in std::iter::once(&story.setup)
         .chain(&story.middle)
         .chain(std::iter::once(&story.conclusion.card))
         .enumerate()
     {
-        let invalid = || reject(format!("invalid card {}", index + 1));
-        if !bounded(&card.title, 100) || !bounded(&card.passage, 600) || !titles.insert(&card.title)
-        {
-            return Err(invalid());
-        }
-        let file = evidence
-            .files
-            .iter()
-            .find(|file| file.path == card.path)
-            .ok_or_else(invalid)?;
-        let before = file.before.as_deref().unwrap_or("");
-        let after = file.after.as_deref().unwrap_or("");
-        let diff = TextDiff::from_lines(before, after);
-        let op = card
-            .hunk
-            .get()
-            .checked_sub(1)
-            .and_then(|hunk| {
-                diff.ops()
-                    .iter()
-                    .filter(|op| op.tag() != DiffTag::Equal)
-                    .nth(hunk)
-            })
-            .ok_or_else(invalid)?;
-        if !span_ok(&card.before, before, op.old_range())
-            || !span_ok(&card.after, after, op.new_range())
-        {
-            return Err(invalid());
+        let writer = WriterCard {
+            title: card.title.clone(),
+            passage: card.passage.clone(),
+            path: card.path.clone(),
+            hunk: card.hunk,
+            before: checked_range(card.before.as_ref())
+                .map_err(|_| reject(format!("card {}: invalid before range", index + 1)))?,
+            after: checked_range(card.after.as_ref())
+                .map_err(|_| reject(format!("card {}: invalid after range", index + 1)))?,
+        };
+        let hydrated = hydrate(writer, evidence, &mut titles, index + 1)?;
+        if card.before != hydrated.before || card.after != hydrated.after {
+            return Err(reject(format!(
+                "card {}: quoted lines do not match evidence",
+                index + 1
+            )));
         }
     }
     Ok(())
@@ -248,8 +401,49 @@ pub fn check(raw: &str, evidence: &Evidence) -> Result<CheckedBundle, Rejection>
     if raw.len() > WRITER_LIMIT {
         return Err(reject("writer reply too large"));
     }
-    let story: Story = serde_json::from_str(raw).map_err(|error| reject(error.to_string()))?;
-    validate(&story, evidence)?;
+    let writer: Story<WriterCard> = serde_json::from_str(raw).map_err(|error| {
+        let reason = serde_json::from_str::<Story<serde_json::Value>>(raw)
+            .ok()
+            .and_then(|story| {
+                std::iter::once(story.setup)
+                    .chain(story.middle)
+                    .chain(std::iter::once(story.conclusion.card))
+                    .enumerate()
+                    .find_map(|(index, card)| {
+                        serde_json::from_value::<WriterCard>(card)
+                            .err()
+                            .map(|error| format!("card {}: {error}", index + 1))
+                    })
+            })
+            .unwrap_or_else(|| error.to_string());
+        reject(safe_diagnostic(&reason))
+    })?;
+    validate_metadata(&writer, evidence)?;
+    let mut titles = HashSet::new();
+    let setup = hydrate(writer.setup, evidence, &mut titles, 1)?;
+    let middle = writer
+        .middle
+        .into_iter()
+        .enumerate()
+        .map(|(index, card)| hydrate(card, evidence, &mut titles, index + 2))
+        .collect::<Result<Vec<_>, _>>()?;
+    let conclusion = Conclusion {
+        card: hydrate(
+            writer.conclusion.card,
+            evidence,
+            &mut titles,
+            middle.len() + 2,
+        )?,
+        now: writer.conclusion.now,
+        tests: writer.conclusion.tests,
+        gap: writer.conclusion.gap,
+        risk: writer.conclusion.risk,
+    };
+    let story = Story {
+        setup,
+        middle,
+        conclusion,
+    };
     let wire = Wire {
         story,
         evidence: evidence.clone(),
@@ -270,12 +464,9 @@ impl CheckedBundle {
         if raw.len() > BUNDLE_LIMIT {
             return Err(reject("bundle too large"));
         }
-        let wire: Wire = serde_json::from_str(raw).map_err(|error| reject(error.to_string()))?;
-        let story = serde_json::to_vec(&wire.story).map_err(|error| reject(error.to_string()))?;
-        if story.len() > WRITER_LIMIT {
-            return Err(reject("writer reply too large"));
-        }
-        validate(&wire.story, &wire.evidence)?;
+        let wire: Wire = serde_json::from_str(raw).map_err(|_| reject("invalid bundle"))?;
+        validate_metadata(&wire.story, &wire.evidence)?;
+        validate_cards(&wire.story, &wire.evidence)?;
         Ok(Self {
             encoded: raw.to_owned(),
         })

@@ -92,10 +92,35 @@ fn sample_story() -> Value {
     })
 }
 
+#[allow(clippy::expect_used, reason = "test helper")]
+fn writer_story(mut story: Value) -> Value {
+    fn card(value: &mut Value) {
+        for side in ["before", "after"] {
+            if let Some(span) = value[side].as_object_mut() {
+                let first = span["first"].as_u64().expect("first line number");
+                let count = span
+                    .remove("lines")
+                    .expect("quoted lines")
+                    .as_array()
+                    .expect("lines array")
+                    .len() as u64;
+                span.insert("last".into(), json!(first + count - 1));
+            }
+        }
+    }
+    card(&mut story["setup"]);
+    for value in story["middle"].as_array_mut().expect("middle cards") {
+        card(value);
+    }
+    card(&mut story["conclusion"]["card"]);
+    story
+}
+
 #[test]
 fn checked_sample_round_trips() {
     let story = sample_story();
-    let checked = check(&story.to_string(), &sample_evidence()).expect("sample checks");
+    let checked =
+        check(&writer_story(story.clone()).to_string(), &sample_evidence()).expect("sample checks");
     let encoded = checked.encode();
     let decoded = CheckedBundle::decode(&encoded).expect("sample decodes");
     let first: Value = serde_json::from_str(&encoded).expect("encoded JSON");
@@ -109,6 +134,15 @@ fn play_sample(
     story: Value,
     actions: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    play_with_evidence(brief, story, sample_evidence(), actions)
+}
+
+fn play_with_evidence(
+    brief: BriefNotice,
+    story: Value,
+    mut evidence: Evidence,
+    actions: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let player = std::path::Path::new("src/chat/tour/player.lua");
     assert!(
         player.is_file(),
@@ -116,9 +150,8 @@ fn play_sample(
         player.display()
     );
     let dir = tempfile::tempdir()?;
-    let mut evidence = sample_evidence();
     evidence.brief = brief;
-    let bundle = check(&story.to_string(), &evidence)?;
+    let bundle = check(&writer_story(story).to_string(), &evidence)?;
     std::fs::copy(player, dir.path().join("player.lua"))?;
     std::fs::write(dir.path().join("bundle.json"), bundle.encode())?;
     let driver = format!(
@@ -415,4 +448,116 @@ assert(contains('Space') and contains('Tab'), 'keys disappeared')
 assert(contains('f.read') and contains('received.log'), 'focused source disappeared')
 "#,
     ).unwrap();
+}
+
+fn play_paged(actions: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut evidence = sample_evidence();
+    let before: Vec<String> = (1..=16).map(|n| format!("removed_{n:02}\n")).collect();
+    let after: Vec<String> = (1..=22).map(|n| format!("quote_line_{n:02}\n")).collect();
+    evidence.files[0].before = Some(format!(
+        "{}separator one\n            if self.pane.hint.is_some() {{\n",
+        before.concat()
+    ));
+    evidence.files[0].after = Some(format!(
+        "{}separator one\n            if self.pane.question_was_relayed() {{\n",
+        after.concat()
+    ));
+    let mut story = sample_story();
+    story["setup"]["passage"] = json!("A short story about this change.");
+    story["setup"]["before"]["lines"] = json!(before);
+    story["setup"]["after"]["lines"] = json!(after);
+    story["middle"][0]["before"]["first"] = json!(18);
+    story["middle"][0]["after"]["first"] = json!(24);
+    play_with_evidence(BriefNotice::Used, story, evidence, actions)
+}
+
+#[test]
+fn long_quotes_leave_at_least_half_the_available_rows_for_story() {
+    play_paged(r#"
+local rows = vim.split(screen(), '\n')
+local notice_row
+for n, line in ipairs(rows) do if line:find(notice, 1, true) then notice_row = n break end end
+assert(notice_row, 'notice missing')
+local first_quote
+for n, line in ipairs(rows) do if line:find('quote_line_01', 1, true) then first_quote = n break end end
+assert(first_quote and first_quote - 1 >= math.ceil((notice_row - 1) / 2), 'story has less than half the available rows')
+see('A short story about this change.')
+"#).unwrap();
+}
+
+#[test]
+fn pages_reach_every_removed_and_quote_line_and_page_up_retraces() {
+    play_paged(r#"
+local pages, removed, quote = {}, {}, {}
+local total
+local function trimmed(s) return (s:gsub(' +\n', '\n'):gsub('[ \n]+$', '')) end
+while true do
+  local snapshot = screen()
+  local current, count = snapshot:match('page (%d+)/(%d+)')
+  assert(current and count, 'page marker missing')
+  current, count = tonumber(current), tonumber(count)
+  total = total or count
+  assert(count == total and current == #pages + 1, 'incorrect page marker')
+  assert(contains('Escape made a decision disappear'), 'title missing')
+  pages[#pages + 1] = trimmed(snapshot)
+  for n = 1, 16 do if snapshot:find(('removed_%02d'):format(n), 1, true) then removed[n] = true end end
+  for n = 1, 22 do if snapshot:find(('quote_line_%02d'):format(n), 1, true) then quote[n] = true end end
+  if current == count then break end
+  key('\027[6~')
+  wait_for(function() return screen():find(('page %d/%d'):format(current + 1, count), 1, true) ~= nil end, 'next page missing')
+end
+for n = 1, 16 do assert(removed[n], 'missing removed line ' .. n) end
+for n = 1, 22 do assert(quote[n], 'missing quote line ' .. n) end
+key('\027[6~')
+key('\027[5~')
+wait_for(function() return trimmed(screen()) == pages[#pages - 1] end, 'last PageDown changed page')
+for n = #pages - 2, 1, -1 do
+  key('\027[5~')
+  wait_for(function() return trimmed(screen()) == pages[n] end, 'PageUp did not retrace page ' .. n)
+end
+"#).unwrap();
+}
+
+#[test]
+fn narrow_bar_keeps_notice_location_keys_and_page_visible() {
+    play_paged(r#"
+vim.o.columns = 44
+vim.cmd('wincmd =')
+assert(vim.fn.jobresize(job, 44, 24) == 1)
+wait_for(function() local s = screen():gsub('%s+', ' '); return not contains(notice) and s:find(notice, 1, true) and s:find('page 1/', 1, true) end, 'resized bar missing')
+local s = screen():gsub('%s+', ' ')
+for _, text in ipairs({'8418b831', 'crates/ralph/src/chat/pane/run.rs', 'Space', 'Tab', 'q quit'}) do assert(s:find(text, 1, true), 'bar missing ' .. text) end
+"#).unwrap();
+}
+
+#[test]
+fn fitting_card_keeps_story_removed_line_and_code_without_page_marker() {
+    play_sample(
+        BriefNotice::Used,
+        sample_story(),
+        r#"
+see('Escape made a decision disappear')
+see('self.pane.hint = None;')
+see('Event::AskedInReader(kind)')
+assert(not screen():match('page %d+/%d+'), 'single page has a marker')
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn very_small_window_still_shows_story_text() {
+    play_paged(
+        r#"
+vim.o.columns = 44
+vim.cmd('wincmd =')
+vim.cmd('resize 10')
+assert(vim.fn.jobresize(job, 44, 10) == 1)
+key('\t')
+see('3831ba5b')
+see('Escape made a decision disappear')
+see('A short story about this change.')
+"#,
+    )
+    .unwrap();
 }
