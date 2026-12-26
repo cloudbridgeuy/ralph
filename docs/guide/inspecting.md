@@ -7,6 +7,7 @@ See what changed, which workers run, what they cost, what the model read, and wh
 /diff last 3
 /diff worker w1 last 2 --stat
 /diff now
+/tour worker w1
 /workers
 /workers w1
 /workers costs ticket 7d
@@ -35,6 +36,51 @@ forms are on [Slash commands: /diff](../slash-commands.md#diff).
 The pager comes from `[changes] pager`. An unknown value warns
 `[changes] pager = "..." is unknown; using git` and uses `git`. See
 [Configuration: `[changes]`](../configuration.md#changes---diff-pager-and-turn-snapshots).
+
+## Play a tour
+
+`/tour worker <id>` explains a worker's changes as a short story, one piece of code at a
+time. Use it when a diff shows what changed but not why. The story comes from the ticket,
+the plan if there is one, saved test logs and the worker's snapshots. The full form is on
+[Slash commands: /tour](../slash-commands.md#tour).
+
+You need ralph chat open in Rex, and Neovim 0.12 or newer as `nvim` on your `PATH`. ralph
+checks both before it calls a model.
+
+A tour makes one writer call, which may cost money. The chat shows the harness and model
+before the call, then the tokens and price after it. A value ralph does not know reads
+`tokens unknown` or `no price`. To pick the writer, see
+[Configuration: `[tour]`](../configuration.md#tour---tour-writer).
+
+ralph checks the quoted code against git. It does not check the explanation, so read that as
+the model's opinion. Without matching test logs the last card says `Tests unknown`.
+
+| Key | What it does |
+| --- | --- |
+| Space, b | next card, previous card |
+| Tab | switch between the code before and after, when the card has both |
+| PageDown, PageUp | scroll a long card |
+| r | replay from the first card |
+| Esc | leave the story to explore the files; Esc again returns |
+| q | quit the tour |
+
+Ctrl-C while the tour is being written cancels it. A charge may still apply. In the prompt
+pane, if you have typed text, the first Ctrl-C only clears the text; press it again to
+cancel.
+
+Over `ralph chat --connect`, serve gathers the changes, and writes and pays for the tour.
+Your machine plays it, so Rex and Neovim must be on your machine. If the connection drops,
+the tour is lost, a charge may apply, and ralph does not send it again.
+
+`/tour` refuses:
+
+- a worker with no ticket, or a ticket whose title or body it cannot read;
+- a worker with no snapshots, or with snapshots whose base is unknown;
+- changes with binary files, links or submodules, or with no text it can safely show;
+- changes too large for one writer call.
+
+A file that may hold a secret is left out, and a notice names it. When a tour is refused or
+fails, use `/diff worker <id>`. It needs the worker's snapshots too.
 
 ## Turn snapshots
 
@@ -191,8 +237,10 @@ the workers that need you. When it names none of them, a notice prints:
 ## See also
 
 - [Slash commands: /diff](../slash-commands.md#diff)
+- [Slash commands: /tour](../slash-commands.md#tour)
 - [Slash commands: /workers](../slash-commands.md#workers)
 - [Slash commands: /stage](../slash-commands.md#stage)
 - [CLI reference: ralph usage](../cli-reference.md#ralph-usage)
 - [Workers](workers.md)
 - [Configuration: `[changes]`](../configuration.md#changes---diff-pager-and-turn-snapshots)
+- [Configuration: `[tour]`](../configuration.md#tour---tour-writer)

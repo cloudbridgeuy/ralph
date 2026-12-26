@@ -600,6 +600,39 @@ accent = "#d08770"
 
 `delta` and `hunk` are one-off `git -c core.pager=...` (`hunk` passes `core.pager=hunk pager` as one argument). ralph sets no environment variables and does not change `core.pager` in git config. With `pager = "git"`, git uses the user's pager.
 
+### `[tour]` - `/tour` writer
+
+Picks the harness and model that write the story for `/tour worker <id>`. See [inspecting: play a tour](guide/inspecting.md#play-a-tour). Every key is an optional string.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `harness` | `[chat] harness` | Harness that writes the tour: `claude`, `codex`, `agy`, `cursor` or `fx`. Any other harness is refused, `opencode` included |
+| `model` | the harness's own setting, below | Model for the writer call |
+| `provider` | `[chat.fx] provider` | fx only. Provider for the writer call |
+| `effort` | `[chat.fx] effort` | fx only. Effort for the writer call |
+
+With `model` unset, the writer uses the first of these that is set:
+
+| Harness | Model |
+| --- | --- |
+| `claude` | `[chat.claude] model`, then `[claude] model` |
+| `agy` | `[chat.agy] model`, then `[agy] model` |
+| `codex` | `[codex] model` |
+| `cursor` | `[cursor] model`, then `auto` |
+| `fx` | `[chat.fx] model` |
+
+If none is set for `claude`, `agy` or `codex`, ralph passes no model and the harness uses its own default.
+
+`provider` or `effort` with a harness other than `fx` is an error. The `claude` writer is refused when `[claude] config_dir` is set; pick another harness here.
+
+ralph reads this section at each `/tour`, from the global and the store config, so an edit needs no restart. A bad value stops that `/tour` with a message and the chat goes on. `ralph config check` reports an unknown key here, but not a bad value. Over `ralph chat --connect`, serve reads its own config, so the `[tour]` section on your machine has no effect.
+
+```toml
+[tour]
+harness = "claude"
+model = "sonnet"
+```
+
 ### `[usage]` - Usage ledger location
 
 | Field | Type | Default | Description |
