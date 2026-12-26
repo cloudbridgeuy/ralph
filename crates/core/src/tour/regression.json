@@ -1,0 +1,99 @@
+{
+  "setup": {
+    "title": "A typo passes the check and fails later",
+    "passage": "Someone sets up tours and types harness = \"codxe\" under [tour]. They run `ralph config check`, see `ok` and exit 0, then learn of the mistake only when `/tour` stops. This was measured while the `/tour` docs were being written, and the old page admitted the gap. The new text promises that bad values are reported, with a special rule for `--store`. We follow that typo to see how the promise is kept.",
+    "path": "docs/configuration.md",
+    "hunk": 1,
+    "before": {
+      "first": 628,
+      "last": 628
+    },
+    "after": {
+      "first": 628,
+      "last": 628
+    }
+  },
+  "middle": [
+    {
+      "title": "Ask the same question that /tour asks",
+      "passage": "To catch \"codxe\", the check now calls `tour_selection`, which the ticket identifies as the source of these errors. That keeps one set of rules. It first looks at the four tour settings. If none is set, it returns nothing, so a chat harness that cannot write tours does not fail the check for someone who never configured tours. An empty [tour] section is treated the same way. Our typo sets `harness`, so it goes on to validation.",
+      "path": "crates/ralph/src/config/check.rs",
+      "hunk": 1,
+      "before": null,
+      "after": {
+        "first": 29,
+        "last": 39
+      }
+    },
+    {
+      "title": "Separate one file's checks from the tour verdict",
+      "passage": "For a single config, `check` now adds the tour error to the report, so the typo becomes a problem. A global and store pair is different: one file may set only `provider` while the other supplies `harness = 'fx'`. Judging the first file alone would reject a valid setup. So `check_layer` does the other checks and hands back the parsed config, leaving the tour decision to the caller.",
+      "path": "crates/ralph/src/config/check.rs",
+      "hunk": 2,
+      "before": null,
+      "after": {
+        "first": 51,
+        "last": 59
+      }
+    },
+    {
+      "title": "Tell each file which role it plays",
+      "passage": "The command must now choose between those two functions. The old true-or-false flag for prefixing messages becomes a named role. A standalone file gets the full `check`, including the tour verdict on \"codxe\". A layer gets `check_layer` and keeps its file name on each message. With a store, both files are layers, so neither reports the typo yet.",
+      "path": "crates/ralph/src/config/command.rs",
+      "hunk": 3,
+      "before": {
+        "first": 45,
+        "last": 51
+      },
+      "after": {
+        "first": 51,
+        "last": 57
+      }
+    },
+    {
+      "title": "Judge the settings that /tour would see",
+      "passage": "The deferred verdict arrives after the global and store configs are merged. The tour error joins the other merged-config errors, so a surviving \"codxe\" is printed under `merged config` and counted. This also lets `harness` fall back to the `[chat]` setting across files. If the store replaces the global typo with `fx`, the merged value is valid and the typo is not reported.",
+      "path": "crates/ralph/src/config/command.rs",
+      "hunk": 6,
+      "before": null,
+      "after": {
+        "first": 110,
+        "last": 110
+      }
+    },
+    {
+      "title": "Compare the check with tour's own errors",
+      "passage": "The new test starts with our \"codxe\" typo, then adds `opencode`, settings that need `fx`, wrong types and malformed values. Each case runs beside a `claude` chat harness. It requires the check's errors to equal the one error from `tour_selection`. A neighbouring test in this change covers `effort` falling back to an `fx` chat harness.",
+      "path": "crates/ralph/src/config/check.rs",
+      "hunk": 5,
+      "before": null,
+      "after": {
+        "first": 155,
+        "last": 176
+      }
+    }
+  ],
+  "conclusion": {
+    "card": {
+      "title": "The typo is now judged once, after merging",
+      "passage": "Back to \"codxe\": if both the global and store configs carry it, the command should report one problem, not three. If the store config replaces it with `fx`, the check passes. A `provider` and its `fx` harness may also sit in separate files, in either order.",
+      "path": "crates/ralph/src/config/command.rs",
+      "hunk": 7,
+      "before": null,
+      "after": {
+        "first": 183,
+        "last": 202
+      }
+    },
+    "now": "A lone config with harness = \"codxe\" now gets the same error that `tour_selection` produces, where before it got `ok`. With a store, the merged settings are judged, so the person hears about a bad tour value at check time rather than at `/tour`. With no tour settings, no tour check runs. The docs now say so.",
+    "tests": [
+      4,
+      5,
+      10,
+      12,
+      13
+    ],
+    "gap": "The listed tests are reported Passed, with no failing-first run shown. The no-tour test uses an invalid claude model, not an `opencode` chat harness. Error equality does not itself prove that messages name the key and accepted values. No shown new test runs the command on a lone file with the typo and checks its failure. The approved brief is missing.",
+    "risk": "In store mode the tour verdict sits where the merged config loads successfully; behaviour when that load fails is not shown. Any other caller of `check` would now receive tour errors too, and the supplied changes do not show whether one exists. The final state was uncommitted, and the evidence does not tie the test results to an exact revision."
+  }
+}

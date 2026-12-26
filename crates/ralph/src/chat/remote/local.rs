@@ -586,8 +586,8 @@ mod tests {
             serde_json::json!({
                 "title": title, "passage": "The release thread needed the new text.",
                 "path": "file.txt", "hunk": 1,
-                "before": {"first": 1, "lines": ["base\n"]},
-                "after": {"first": 1, "lines": ["changed\n"]}
+                "before": {"first": 1, "last": 1},
+                "after": {"first": 1, "last": 1}
             })
         };
         let story = serde_json::json!({
@@ -804,7 +804,7 @@ vim.cmd('qa!')
         assert!(refused.played.is_empty());
         assert_eq!(
             refused.output,
-            "Tour failed: Neovim is missing Use /diff worker w1.\n"
+            "Tour failed: Neovim is missing. Use /diff worker w1.\n"
         );
         let ready = tour_against(&frames, CtrlC::Never, Ok(()));
         assert_eq!(ready.sent, [tour_request()]);
@@ -895,7 +895,7 @@ vim.cmd('qa!')
         let frames = [
             tour_started(false),
             ServerMsg::TourStopped(TourEnding::Failed {
-                message: "bad story".into(),
+                message: "bad story. A charge may apply".into(),
                 usage: Some(TOUR_USAGE.into()),
             }),
         ];
@@ -903,7 +903,7 @@ vim.cmd('qa!')
         assert!(toured.played.is_empty());
         assert!(
             toured.output.ends_with(&format!(
-                "{TOUR_USAGE}\nTour failed: bad story Use /diff worker w1.\n"
+                "{TOUR_USAGE}\nTour failed: bad story. A charge may apply. Use /diff worker w1.\n"
             )),
             "{:?}",
             toured.output

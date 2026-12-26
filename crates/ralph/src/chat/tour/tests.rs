@@ -69,7 +69,7 @@ fn dirty_snapshot_wins_over_head() {
 }
 
 #[test]
-fn prompt_requires_descriptive_names_and_literal_quotes() {
+fn prompt_requires_descriptive_names_and_ranges() {
     let (dir, worker) = snapshots();
     let evidence = pinned(dir.path(), &worker);
     let brief = source::brief(&dir.path().join("plans"), "GUZ-1").unwrap();
@@ -77,7 +77,9 @@ fn prompt_requires_descriptive_names_and_literal_quotes() {
     assert!(prompt
         .contains("Give example threads, workers, files and other objects descriptive names."));
     assert!(prompt.contains("Never use bare letters like “a” and “b” as names in the story."));
-    assert!(prompt.contains("Copy every code quote byte-for-byte from Git"));
+    assert!(!prompt.contains("Copy every code quote byte-for-byte from Git"));
+    assert!(prompt.contains("strict JSON"));
+    assert!(prompt.contains("\"first\":POSITIVE_INTEGER,\"last\":POSITIVE_INTEGER"));
     assert!(prompt.contains("snapshot content"));
 }
 
@@ -539,8 +541,8 @@ fn story_quoting_line(first: usize) -> String {
         serde_json::json!({
             "title": title, "passage": "The worker renamed the second entry.",
             "path": "file.txt", "hunk": 1,
-            "before": {"first": first, "lines": ["two\n"]},
-            "after": {"first": 3, "lines": ["two by worker\n"]}
+            "before": {"first": first, "last": first},
+            "after": {"first": 3, "last": 3}
         })
     };
     serde_json::json!({
@@ -658,6 +660,10 @@ fn failed_tour_says_failed_with_one_diff_hint() {
         (
             "Too large. Use /diff worker A.",
             "Tour failed: Too large. Use /diff worker A.",
+        ),
+        (
+            "bad story. A charge may apply",
+            "Tour failed: bad story. A charge may apply. Use /diff worker A.",
         ),
         (
             "writer cancelled its reply.",

@@ -193,8 +193,8 @@ pub(super) fn tour_story() -> Value {
         json!({
             "title": title, "passage": "The release thread needed the new text.",
             "path": "file.txt", "hunk": 1,
-            "before": {"first": 1, "lines": ["base\n"]},
-            "after": {"first": 1, "lines": ["changed\n"]}
+            "before": {"first": 1, "last": 1},
+            "after": {"first": 1, "last": 1}
         })
     };
     json!({
@@ -403,7 +403,18 @@ fn started_precedes_chunks_and_unpriced_done() {
         .collect();
     let checked = ralph_core::tour::CheckedBundle::decode(&bundle).expect("bundle");
     let checked: Value = serde_json::from_str(&checked.encode()).expect("json");
-    assert_eq!(checked["story"], tour_story());
+    let mut expected = tour_story();
+    card_quotes(&mut expected["setup"]);
+    for card in expected["middle"].as_array_mut().unwrap() {
+        card_quotes(card);
+    }
+    card_quotes(&mut expected["conclusion"]["card"]);
+    assert_eq!(checked["story"], expected);
+}
+
+fn card_quotes(card: &mut Value) {
+    card["before"] = json!({"first": 1, "lines": ["base\n"]});
+    card["after"] = json!({"first": 1, "lines": ["changed\n"]});
 }
 
 #[test]
@@ -419,7 +430,7 @@ fn remote_failure_preserves_writer_and_usage() {
     );
     let message = failed["message"].as_str().expect("message");
     assert!(message.contains("Tour from claude failed"), "{message}");
-    assert!(message.contains("A charge may apply"), "{message}");
+    assert!(message.ends_with("A charge may apply."), "{message}");
     assert!(frames.iter().all(|frame| frame["type"] != "blob_chunk"));
     assert_eq!(writer_calls(&fixture), 1);
 }

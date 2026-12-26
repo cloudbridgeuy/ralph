@@ -160,7 +160,6 @@ local function render()
     .. ' · ' .. card.path .. ':' .. span.first .. '-' .. (span.first + #span.lines - 1)
   for _, line in ipairs(wrap(location, vim.o.columns)) do table.insert(bar, line) end
   for _, line in ipairs(wrap('Space next  b back  Tab side  PgUp/Dn scroll  r replay  Esc explore  q quit', vim.o.columns)) do table.insert(bar, line) end
-  show_bar(bar)
   local width = math.max(1, vim.api.nvim_win_get_width(0) - vim.fn.getwininfo(vim.api.nvim_get_current_win())[1].textoff)
   local title = wrap(index .. '/' .. #cards .. ' · ' .. card.title, width)
   local content = {}
@@ -193,20 +192,52 @@ local function render()
       end
     end
   end
-  local capacity = math.max(1, vim.o.lines - vim.o.cmdheight - #bar - #title - #span.lines - 1)
-  local pages = math.max(1, math.ceil(#content / capacity))
+  local screen = math.max(1, vim.o.lines - vim.o.cmdheight)
+  while #title > math.max(1, screen - 3) do table.remove(title) end
+  local bar_limit = math.max(1, screen - #title - 2)
+  while #bar > bar_limit do table.remove(bar) end
+  local paging = #title + #content + #span.lines > screen - #bar
+  if paging then
+    local digits = #tostring(#content + #span.lines)
+    local reserve = '  page ' .. string.rep('9', digits) .. '/' .. string.rep('9', digits)
+    if vim.fn.strdisplaywidth(bar[#bar] .. reserve) > vim.o.columns and #bar < bar_limit then
+      table.insert(bar, '')
+    end
+  end
+  local available = math.max(1, screen - #bar)
+  local capacity = math.max(1, math.ceil(available / 2) - #title, available - #title - #span.lines)
+  local text_pages = math.max(1, math.ceil(#content / capacity))
+  local last_text = math.min(capacity, math.max(0, #content - (text_pages - 1) * capacity))
+  local shown = math.max(0, available - #title - last_text)
+  local code_capacity = math.max(1, available - #title)
+  local pages = text_pages + math.ceil(math.max(0, #span.lines - shown) / code_capacity)
   page = math.max(1, math.min(page, pages))
+  if pages > 1 then
+    local indicator = 'page ' .. page .. '/' .. pages
+    if vim.fn.strdisplaywidth(bar[#bar] .. '  ' .. indicator) <= vim.o.columns then
+      bar[#bar] = bar[#bar] == '' and indicator or bar[#bar] .. '  ' .. indicator
+    else
+      bar[#bar] = indicator
+    end
+  end
+  show_bar(bar)
   local virtual = {}
   for _, line in ipairs(title) do table.insert(virtual, { { line, 'TourTitle' } }) end
-  for i = (page - 1) * capacity + 1, math.min(page * capacity, #content) do table.insert(virtual, content[i]) end
-  vim.api.nvim_buf_set_extmark(buf, namespace, span.first - 1, 0, { virt_lines = virtual, virt_lines_above = true })
-  for row = span.first - 1, span.first + #span.lines - 2 do
-    vim.api.nvim_buf_set_extmark(buf, namespace, row, 0, { line_hl_group = 'TourFocus' })
+  local offset = 0
+  if page <= text_pages then
+    for i = (page - 1) * capacity + 1, math.min(page * capacity, #content) do table.insert(virtual, content[i]) end
+  else
+    offset = shown + (page - text_pages - 1) * code_capacity
   end
-  vim.api.nvim_win_set_cursor(0, { span.first, 0 })
-  local spare = math.max(0, vim.o.lines - vim.o.cmdheight - #bar - #virtual - #span.lines)
-  local topline = math.max(1, span.first - math.floor(spare / 2))
-  vim.fn.winrestview({ lnum = span.first, topline = topline, topfill = topline == span.first and #virtual or 0 })
+  local row = math.min(span.first + offset, span.first + #span.lines - 1)
+  vim.api.nvim_buf_set_extmark(buf, namespace, row - 1, 0, { virt_lines = virtual, virt_lines_above = true })
+  for line = span.first - 1, span.first + #span.lines - 2 do
+    vim.api.nvim_buf_set_extmark(buf, namespace, line, 0, { line_hl_group = 'TourFocus' })
+  end
+  vim.api.nvim_win_set_cursor(0, { row, 0 })
+  local spare = math.max(0, available - #virtual - (#span.lines - offset))
+  local topline = page > text_pages and row or math.max(1, row - math.floor(spare / 2))
+  vim.fn.winrestview({ lnum = row, topline = topline, topfill = topline == row and #virtual or 0 })
 end
 
 local function set_maps()
