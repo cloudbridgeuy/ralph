@@ -760,7 +760,7 @@ local buf = vim.api.nvim_get_current_buf()
 local job = vim.fn.jobstart({vim.v.progpath, '--clean', '-n', '-i', 'NONE', '-u', './player.lua', '--cmd', [[lua _G.tour_bundle=vim.json.decode(table.concat(vim.fn.readfile('bundle.json','b'),'\n'))]]}, {term=true})
 assert(job > 0)
 local function screen() return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n') end
-for _, text in ipairs({'The old text', 'Quotes checked against git. The explanation was not checked.', 'Plan skipped because its path was unsafe.'}) do
+for _, text in ipairs({'The old text', 'Code matches git. The story is AI-written and may be wrong.', 'Plan skipped because its path was unsafe.'}) do
   assert(vim.wait(5000, function() return screen():find(text, 1, true) ~= nil end, 10), 'missing ' .. text .. '\n' .. screen())
 end
 vim.fn.jobstop(job)

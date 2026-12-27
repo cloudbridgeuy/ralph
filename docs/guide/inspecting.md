@@ -55,9 +55,12 @@ before the call, then the tokens and price after it. A value ralph does not know
 ralph checks the quoted code against git. It does not check the explanation, so read that as
 the model's opinion. Without matching test logs the last card says `Tests unknown`.
 
+At 113 columns or wider, the right-side Changed files list groups files by folder and marks
+the current file. Its icons need a Nerd Font.
+
 | Key | What it does |
 | --- | --- |
-| Space, b | next card, previous card |
+| Space, b | next page or card, previous page or card |
 | Tab | switch between the code before and after, when the card has both |
 | PageDown, PageUp | scroll a long card |
 | r | replay from the first card |
