@@ -33,10 +33,10 @@ while true do
   key(':luafile removed.lua\r')
   local rows = read_json('removed.json', 'removed probe missing')
   for _, row in ipairs(rows) do all[#all+1] = row end
-  local current, total = snapshot:match('page (%d+)/(%d+)')
+  local current, total = snapshot:match('Card page (%d+) of (%d+)')
   if not current or current == total then break end
   key('\027[6~')
-  wait_for(function() return screen():find(('page %d/%s'):format(tonumber(current)+1, total), 1, true) ~= nil end, 'next page missing')
+  wait_for(function() return screen():find(('Card page %d of %s'):format(tonumber(current)+1, total), 1, true) ~= nil end, 'next page missing')
 end
 assert(#all > 1, 'removed text did not wrap')
 assert(not all[1].content:find('beta', 1, true), 'word was split instead of wrapping at the space')
@@ -103,10 +103,10 @@ while true do
     if has_code then code_rows = code_rows + 1 end
     if has_bold then bold_rows = bold_rows + 1 end
   end
-  local current, total = snapshot:match('page (%d+)/(%d+)')
+  local current, total = snapshot:match('Card page (%d+) of (%d+)')
   if not current or current == total then break end
   key('\027[6~')
-  wait_for(function() return screen():find(('page %d/%s'):format(tonumber(current)+1, total), 1, true) end, 'next page missing')
+  wait_for(function() return screen():find(('Card page %d of %s'):format(tonumber(current)+1, total), 1, true) end, 'next page missing')
 end
 assert(code_rows > 1 and bold_rows > 1, 'inline styles did not wrap')
 assert(code:find('**literal**', 1, true), 'markers inside code changed')
@@ -174,10 +174,10 @@ local all = ''
 while true do
   local snapshot = settled(notice)
   all = all .. snapshot
-  local current, total = snapshot:match('page (%d+)/(%d+)')
+  local current, total = snapshot:match('Card page (%d+) of (%d+)')
   if not current or current == total then break end
   key('\027[6~')
-  wait_for(function() return screen():find(('page %d/%s'):format(tonumber(current)+1, total), 1, true) end, 'next page missing')
+  wait_for(function() return screen():find(('Card page %d of %s'):format(tonumber(current)+1, total), 1, true) end, 'next page missing')
 end
 assert(all:find('Now has code.', 1, true), 'now formatting missing')
 assert(all:find('Gap has bold.', 1, true), 'gap formatting missing')
@@ -211,10 +211,10 @@ local found = false
 while true do
   local snapshot = settled(notice)
   if contains('test `code` **bold**', snapshot) then found = true end
-  local current, total = snapshot:match('page (%d+)/(%d+)')
+  local current, total = snapshot:match('Card page (%d+) of (%d+)')
   if not current or current == total then break end
   key('\027[6~')
-  wait_for(function() return screen():find(('page %d/%s'):format(tonumber(current)+1, total), 1, true) end, 'next page missing')
+  wait_for(function() return screen():find(('Card page %d of %s'):format(tonumber(current)+1, total), 1, true) end, 'next page missing')
 end
 assert(found, 'test name changed')
 "#).unwrap();

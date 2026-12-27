@@ -34,13 +34,13 @@ local story, evidence = bundle.story, bundle.evidence
 local cards = { story.setup }
 for _, card in ipairs(story.middle) do table.insert(cards, card) end
 table.insert(cards, story.conclusion.card)
-local index, side, active, page = 1, 'after', true, 1
+local index, side, active, page, total_pages = 1, 'after', true, 1, 1
 local namespace = vim.api.nvim_create_namespace('tour')
 local buffers = {}
 local bar_buf, bar_win
-local notice = 'Quotes checked against git. The explanation was not checked.'
+local notice = 'Code matches git. The story is AI-written and may be wrong.'
 local briefs = {
-  Missing = 'Plan missing. This tour uses the ticket and code.',
+  Missing = 'No plan file was found, so the story uses the ticket and code.',
   Unsafe = 'Plan skipped because its path was unsafe.',
   UsedBeforeLoss = 'The writer used an earlier plan, now missing or unsafe.',
 }
@@ -169,6 +169,264 @@ for _, file in ipairs(evidence.files) do
       buffers[file.path][name] = buf
     end
   end
+end
+
+local files_buf, files_win
+
+local function tail_cells(text, width)
+  while text ~= '' and vim.fn.strdisplaywidth(text) > width do
+    text = vim.fn.strcharpart(text, 1)
+  end
+  return text
+end
+
+local function short_path(path, width)
+  if vim.fn.strdisplaywidth(path) <= width then return path end
+  local suffix = path:match('[^/]+$') or path
+  if vim.fn.strdisplaywidth(suffix) + 2 > width then return '…' .. tail_cells(suffix, width - 1) end
+  local rest = path:sub(1, #path - #suffix):gsub('/$', '')
+  while rest ~= '' do
+    local component = rest:match('[^/]+$') or rest
+    local candidate = component .. '/' .. suffix
+    if vim.fn.strdisplaywidth(candidate) + 2 > width then break end
+    suffix = candidate
+    rest = rest:sub(1, #rest - #component):gsub('/$', '')
+  end
+  return '…/' .. suffix
+end
+
+local files_namespace = vim.api.nvim_create_namespace('tour_files')
+local icons = {
+  rs = { '', '#DEA584' }, md = { '', '#DDDDDD' }, toml = { '', '#9C4221' },
+  lua = { '', '#51A0CF' }, json = { '', '#CBCB41' }, yaml = { '', '#D70000' },
+  yml = { '', '#D70000' }, sh = { '', '#4D5A5E' }, py = { '', '#FFBC03' },
+  js = { '', '#CBCB41' }, ts = { '', '#519ABA' }, html = { '', '#E44D26' },
+  css = { '', '#663399' }, lock = { '', '#BBBBBB' }, default = { '', '#6D8086' },
+}
+for name, icon in pairs(icons) do vim.api.nvim_set_hl(0, 'TourFileIcon' .. name, { fg = icon[2] }) end
+vim.api.nvim_set_hl(0, 'TourFolder', { fg = '#7aa2f7' })
+vim.api.nvim_set_hl(0, 'TourCurrentFile', { bg = '#292e42', bold = true })
+vim.api.nvim_set_hl(0, 'WinSeparator', { fg = '#565f89', bg = '#1a1b26' })
+
+local function group_files()
+  local groups, order = {}, {}
+  for _, file in ipairs(evidence.files) do
+    local clean = file.path:gsub('[%c]', ' ')
+    local folder, name = clean:match('^(.*)/([^/]+)$')
+    folder, name = folder or '', name or clean
+    if not groups[folder] then
+      groups[folder] = {}
+      order[#order + 1] = folder
+    end
+    table.insert(groups[folder], { path = file.path, name = name })
+  end
+  local labels, used, counts = {}, {}, {}
+  for _, folder in ipairs(order) do
+    if folder ~= '' then
+      local label = short_path(folder, 21) .. '/'
+      counts[label] = (counts[label] or 0) + 1
+      used[label] = true
+    end
+  end
+  local n = 1
+  for _, folder in ipairs(order) do
+    if folder ~= '' then
+      local label = short_path(folder, 21) .. '/'
+      if counts[label] > 1 then
+        local first = folder:match('^[^/]+')
+        local budget = 20 - vim.fn.strdisplaywidth(first)
+        local candidate = budget >= 3 and first .. '/' .. short_path(folder:sub(#first + 2), budget) .. '/' or nil
+        if candidate and not used[candidate] then
+          label = candidate
+        else
+          repeat
+            local prefix = '[' .. n .. '] '
+            local width = math.max(1, 21 - vim.fn.strdisplaywidth(prefix))
+            label = prefix .. short_path(folder, width) .. '/'
+            n = n + 1
+          until not used[label]
+        end
+        used[label] = true
+      end
+      labels[folder] = label
+    end
+  end
+  return groups, order, labels
+end
+
+local groups, order, labels = group_files()
+
+local function layout_files(path)
+  local code_win = vim.api.nvim_get_current_win()
+  local visible = files_win and vim.api.nvim_win_is_valid(files_win)
+  local total = vim.api.nvim_win_get_width(code_win) + (visible and vim.api.nvim_win_get_width(files_win) + 1 or 0)
+  if total < 113 then
+    if visible then vim.api.nvim_win_close(files_win, true) end
+    files_win = nil
+    return vim.api.nvim_win_get_width(code_win)
+  end
+  if not files_buf or not vim.api.nvim_buf_is_valid(files_buf) then files_buf = scratch({}) end
+  if not visible then
+    files_win = vim.api.nvim_open_win(files_buf, false, { split = 'right', win = code_win, width = 26, focusable = false, mouse = false })
+    vim.wo[files_win].number = false
+    vim.wo[files_win].relativenumber = false
+    vim.wo[files_win].signcolumn = 'no'
+    vim.wo[files_win].winfixwidth = true
+    vim.wo[files_win].wrap = false
+    vim.wo[files_win].winbar = ''
+  end
+  vim.opt.fillchars:append({ vert = '│' })
+  local lines, marks, current = { 'Changed files · ' .. #evidence.files, '' }, {}, 1
+  for i, folder in ipairs(order) do
+    if folder == '' and i > 1 then lines[#lines + 1] = '' end
+    if folder ~= '' then
+      lines[#lines + 1] = ' ' .. labels[folder]
+      marks[#marks + 1] = { #lines - 1, 0, #lines[#lines], 'TourFolder' }
+    end
+    for _, file in ipairs(groups[folder]) do
+      local selected = file.path == path
+      local ext = file.name:match('%.([^%.]+)$') or 'default'
+      if not icons[ext] or (ext == 'lock' and file.name ~= 'Cargo.lock') then ext = 'default' end
+      local prefix = selected and (folder == '' and '› ' or '›  ') or (folder == '' and '  ' or '   ')
+      local icon = icons[ext][1]
+      lines[#lines + 1] = prefix .. icon .. ' ' .. short_path(file.name, 26 - vim.fn.strdisplaywidth(prefix .. icon .. ' '))
+      marks[#marks + 1] = { #lines - 1, #prefix, #prefix + #icon, 'TourFileIcon' .. ext }
+      if selected then current = #lines end
+    end
+  end
+  vim.bo[files_buf].readonly = false
+  vim.bo[files_buf].modifiable = true
+  vim.api.nvim_buf_set_lines(files_buf, 0, -1, false, lines)
+  vim.api.nvim_buf_clear_namespace(files_buf, files_namespace, 0, -1)
+  for _, mark in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(files_buf, files_namespace, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
+  end
+  if current > 1 then vim.api.nvim_buf_set_extmark(files_buf, files_namespace, current - 1, 0, { line_hl_group = 'TourCurrentFile' }) end
+  vim.bo[files_buf].modifiable = false
+  vim.bo[files_buf].readonly = true
+  vim.api.nvim_win_set_cursor(files_win, { current, 0 })
+  vim.api.nvim_win_call(files_win, function()
+    local view = vim.fn.winsaveview()
+    local height = vim.api.nvim_win_get_height(files_win)
+    view.topline = current > height - 5 and math.max(1, current - math.floor(height / 2)) or 1
+    vim.fn.winrestview(view)
+  end)
+  return vim.api.nvim_win_get_width(code_win)
+end
+
+local declarations_by_language = {
+  rust = { function_item = 'fn ', struct_item = 'struct ', enum_item = 'enum ', trait_item = 'trait ' },
+  lua = { function_declaration = 'function ' },
+  python = { function_definition = 'def ', class_definition = 'class ' },
+  javascript = { function_declaration = 'function ', class_declaration = 'class ', method_definition = '' },
+  typescript = { function_declaration = 'function ', class_declaration = 'class ', method_definition = '', interface_declaration = 'interface ' },
+  go = { function_declaration = 'func ', method_declaration = 'func ', type_spec = 'type ' },
+}
+
+local function symbol_at(buf, first, last, language)
+  local highlighter = vim.treesitter.highlighter.active[buf]
+  if not highlighter then return nil end
+  local declarations = declarations_by_language[language] or {}
+  local ok, result = pcall(function()
+    local tree = highlighter.tree:parse()[1]
+    local function at(row)
+      local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ''
+      local col = (line:find('%S') or 1) - 1
+      return tree:root():named_descendant_for_range(row, col, row, col), line
+    end
+    local node = at(first - 1)
+    if language ~= 'markdown' then
+      for row = first - 1, last - 1 do
+        local candidate, line = at(row)
+        local item = candidate
+        local skipped = line:match('^%s*$') ~= nil
+        while item do
+          local kind = item:type()
+          if kind == 'attribute_item' or kind == 'inner_attribute_item' or kind == 'decorator'
+            or kind:find('comment', 1, true) then skipped = true end
+          item = item:parent()
+        end
+        if not skipped then
+          item = candidate
+          while item do
+            local kind = item:type()
+            local start = item:start()
+            if start == row and (declarations[kind] or (language == 'rust' and kind == 'impl_item')) then
+              node = item
+              break
+            end
+            item = item:parent()
+          end
+          break
+        end
+      end
+    end
+    local parts = {}
+    while node do
+      local kind = node:type()
+      local text
+      if language == 'markdown' and kind == 'section' then
+        for child in node:iter_children() do
+          if child:type() == 'atx_heading' or child:type() == 'setext_heading' then
+            for part in child:iter_children() do
+              if part:type() == 'inline' then text = vim.treesitter.get_node_text(part, buf); break end
+            end
+            break
+          end
+        end
+      elseif language == 'rust' and kind == 'impl_item' then
+        local field = node:field('type')[1]
+        if field then text = 'impl ' .. vim.treesitter.get_node_text(field, buf) end
+      else
+        local prefix = declarations[kind]
+        if prefix then
+          local field = node:field('name')[1]
+          if field then text = prefix .. vim.treesitter.get_node_text(field, buf) end
+        end
+      end
+      if text and text ~= '' then table.insert(parts, 1, text) end
+      node = node:parent()
+    end
+    return parts
+  end)
+  return ok and result or nil
+end
+
+local function show_header(buf, path, first, last, width)
+  local language = vim.filetype.match({ filename = path }) or ''
+  local labels = { rust = 'Rust', lua = 'Lua', markdown = 'Markdown' }
+  local label = labels[language] or (language ~= '' and language:sub(1, 1):upper() .. language:sub(2) or 'Text')
+  local parts = symbol_at(buf, first, last, language) or {}
+  path = path:gsub('[%c]', ' ')
+  for i, part in ipairs(parts) do parts[i] = part:gsub('[%c]', ' ') end
+  local basename = path:match('[^/]+$') or path
+  local prefix = label .. ' · '
+  local measure = vim.fn.strdisplaywidth
+  local base_width = measure(basename)
+  if measure(prefix) + base_width > width
+    or (#parts > 0 and measure(prefix) + base_width + measure(' · ') + 1 > width
+      and base_width + measure(' · ') + 1 <= width) then prefix = '' end
+  local available = math.max(0, width - measure(prefix) - base_width)
+  local function suffix() return #parts > 0 and ' · ' .. table.concat(parts, ' › ') or '' end
+  while #parts > 1 and measure(suffix()) > available do table.remove(parts, 1) end
+  if #parts == 1 and measure(suffix()) > available then
+    local room = available - measure(' · ')
+    if room > 1 then
+      parts[1] = '…' .. tail_cells(parts[1], room - 1)
+    elseif room == 1 then
+      parts[1] = tail_cells(parts[1], 1)
+    else
+      parts = {}
+    end
+  end
+  local ending = suffix()
+  local budget = math.max(0, width - measure(prefix .. ending))
+  if measure(path) > budget then
+    if budget >= base_width + 2 then path = short_path(path, budget)
+    elseif base_width <= budget then path = basename
+    else path = tail_cells(basename, budget) end
+  end
+  vim.wo.winbar = (prefix .. path .. ending):gsub('%%', '%%%%')
 end
 
 local function split_cells(text, width)
@@ -309,6 +567,159 @@ local function show_bar(lines)
   vim.wo[bar_win].winhighlight = 'Normal:TourBar'
 end
 
+local syntax_spans = {}
+
+local function prepare_quote(buf, span, columns)
+  local count = vim.api.nvim_buf_line_count(buf)
+  local first, last = span.first - 1, span.first + #span.lines - 1
+  local width = math.max(1, columns - 2 - math.max(vim.wo.numberwidth, #tostring(count) + 1))
+  local tree = vim.treesitter.highlighter.active[buf] ~= nil
+  local groups, captures, tokens = {}, {}, {}
+  if tree then
+    local parser = vim.treesitter.get_parser(buf)
+    local query = parser_cache[parser:lang()]
+    if query then
+      for _, parsed in ipairs(parser:parse()) do
+        for id, node in query:iter_captures(parsed:root(), buf, 0, count) do
+          local sr, sc, er, ec = node:range()
+          local group = '@' .. query.captures[id]
+          tokens[#tokens + 1] = { sr, sc, er, ec, group }
+          for row = math.max(sr, first), math.min(er, last - 1) do
+            local from, to = row == sr and sc or 0, row == er and ec or math.huge
+            if from < to then
+              captures[row] = captures[row] or {}
+              table.insert(captures[row], { from, to, group })
+            end
+          end
+        end
+      end
+    end
+  end
+  local function source_group(row, col)
+    if tree then
+      local group = 'Normal'
+      for _, range in ipairs(captures[row] or {}) do
+        if col >= range[1] and col < range[2] then group = range[3] end
+      end
+      return group
+    end
+    local id = vim.fn.synIDtrans(vim.fn.synID(row + 1, col + 1, 1))
+    return id ~= 0 and vim.fn.synIDattr(id, 'name') or 'Normal'
+  end
+  local function styled(group, muted)
+    local key = (muted and 'm' or 'f') .. group
+    if groups[key] then return groups[key] end
+    local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = group, link = false })
+    local fg = ok and hl.fg or nil
+    local name = 'Tour' .. (muted and 'Muted' or 'Fragment') .. tostring(vim.fn.hlID(group))
+    local style = {}
+    if not muted then style.bg = '#24283b' end
+    if fg then
+      if muted then
+        local r, g, b = bit.rshift(fg, 16), bit.band(bit.rshift(fg, 8), 255), bit.band(fg, 255)
+        fg = bit.lshift(math.floor(r * 0.5 + 26 * 0.5), 16) + bit.lshift(math.floor(g * 0.5 + 27 * 0.5), 8) + math.floor(b * 0.5 + 38 * 0.5)
+      end
+      style.fg = fg
+    end
+    if ok then style.bold, style.italic, style.underline = hl.bold, hl.italic, hl.underline end
+    vim.api.nvim_set_hl(0, name, style)
+    groups[key] = name
+    return name
+  end
+  if first > 0 then vim.api.nvim_buf_set_extmark(buf, namespace, 0, 0, { end_row = first, hl_group = 'TourDim', hl_eol = true, priority = 200 }) end
+  if last < count then vim.api.nvim_buf_set_extmark(buf, namespace, last, 0, { end_row = count, hl_group = 'TourDim', hl_eol = true, priority = 200 }) end
+  if not tree and vim.bo[buf].syntax ~= '' then
+    local tick = vim.api.nvim_buf_get_changedtick(buf)
+    if not syntax_spans[buf] or syntax_spans[buf].tick ~= tick then
+      local found = {}
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      for row, text in ipairs(lines) do
+        local previous, begin = nil, 0
+        for col = 0, #text do
+          local group = col < #text and source_group(row - 1, col) or nil
+          if group ~= previous then
+            if previous and previous ~= 'Normal' then found[#found + 1] = { row - 1, begin, row - 1, col, previous } end
+            previous, begin = group, col
+          end
+        end
+      end
+      syntax_spans[buf] = { tick = tick, tokens = found }
+    end
+    tokens = syntax_spans[buf].tokens
+  end
+  for _, token in ipairs(tokens) do
+    local sr, sc, er, ec, group = unpack(token)
+    local function mark(a, b, c, d)
+      if a < c or (a == c and b < d) then
+        vim.api.nvim_buf_set_extmark(buf, namespace, a, b, { end_row = c, end_col = d, hl_group = styled(group, true), priority = 210 })
+      end
+    end
+    if sr < first then
+      if er >= first then mark(sr, sc, first, 0) else mark(sr, sc, er, ec) end
+    end
+    if er >= last then
+      if sr < last then mark(last, 0, er, ec) else mark(sr, sc, er, ec) end
+    end
+  end
+  local fragments, height = {}, 0
+  local lines = vim.api.nvim_buf_get_lines(buf, first, last, false)
+  for n, text in ipairs(lines) do
+    local rows, chunks, used, byte = {}, {}, 0, 0
+    local function flush()
+      for _, chunk in ipairs(chunks) do chunk[1] = table.concat(chunk[1]) end
+      chunks[#chunks + 1] = { string.rep(' ', math.max(0, width - used)), 'TourFocus' }
+      rows[#rows + 1] = chunks
+      chunks, used = {}, 0
+    end
+    if vim.fn.strdisplaywidth(text) <= width then
+      rows[1] = {}
+    else
+      for whitespace, word in text:gmatch('(%s*)(%S*)') do
+        local initial = byte == 0
+        for index, part in ipairs({ whitespace, word }) do
+          if part == word and word ~= '' and used > 0 and used + vim.fn.strdisplaywidth(word) > width then flush() end
+          for original in part:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+            local char = original
+            local cells = char == '\t' and (vim.bo[buf].tabstop - (used % vim.bo[buf].tabstop)) or vim.fn.strdisplaywidth(char)
+            if index ~= 1 or initial or used + cells <= width then
+              if used > 0 and used + cells > width then flush() end
+              if char == '\t' then cells = vim.bo[buf].tabstop - (used % vim.bo[buf].tabstop); char = string.rep(' ', cells) end
+              local group = styled(source_group(first + n - 1, byte), false)
+              local previous = chunks[#chunks]
+              if previous and previous[2] == group then previous[1][#previous[1] + 1] = char else chunks[#chunks + 1] = { { char }, group } end
+              used = used + cells
+            end
+            byte = byte + #original
+          end
+        end
+      end
+      if #chunks > 0 then flush() end
+    end
+    fragments[n] = rows
+    height = height + #rows
+  end
+  local function draw(offset)
+    local anchor, skip = first, offset
+    for n, rows in ipairs(fragments) do
+      if skip >= #rows then skip = skip - #rows else anchor = first + n - 1; break end
+    end
+    for n, rows in ipairs(fragments) do
+      local row = first + n - 1
+      if row >= anchor then
+        local from = row == anchor and skip + 1 or 1
+        if #rows[from] > 0 then
+          vim.api.nvim_buf_set_extmark(buf, namespace, row, 0, { virt_text = rows[from], virt_text_pos = 'overlay', priority = 220 })
+        end
+        local virtual = {}
+        for i = from + 1, #rows do virtual[#virtual + 1] = rows[i] end
+        if #virtual > 0 then vim.api.nvim_buf_set_extmark(buf, namespace, row, 0, { virt_lines = virtual, virt_lines_leftcol = false }) end
+      end
+    end
+    return anchor + 1
+  end
+  return height, draw
+end
+
 local function clear_marks()
   for _, sides in pairs(buffers) do
     for _, buf in pairs(sides) do vim.api.nvim_buf_clear_namespace(buf, namespace, 0, -1) end
@@ -323,17 +734,23 @@ local function render()
   clear_marks()
   vim.api.nvim_win_set_buf(0, buf)
   vim.wo.number = true
+  vim.wo.signcolumn = 'yes'
   vim.wo.wrap = false
+  local columns = layout_files(card.path)
+  local quote_height, draw = prepare_quote(buf, span, columns)
   local bar = {}
-  for _, line in ipairs(wrap(notice, vim.o.columns)) do table.insert(bar, line) end
+  for _, line in ipairs(wrap(notice, columns)) do table.insert(bar, line) end
   if index == 1 and briefs[evidence.brief] then
-    for _, line in ipairs(wrap(briefs[evidence.brief], vim.o.columns)) do table.insert(bar, line) end
+    for _, line in ipairs(wrap(briefs[evidence.brief], columns)) do table.insert(bar, line) end
   end
-  local location = (side == 'after' and 'After ' or 'Before ') .. evidence[side]:sub(1, 8)
-    .. ' · ' .. card.path .. ':' .. span.first .. '-' .. (span.first + #span.lines - 1)
-  for _, line in ipairs(wrap(location, vim.o.columns)) do table.insert(bar, line) end
-  for _, line in ipairs(wrap('Space next  b back  Tab side  PgUp/Dn scroll  r replay  Esc explore  q quit', vim.o.columns)) do table.insert(bar, line) end
-  local width = math.max(1, math.min(90, vim.o.columns - 4))
+  local location = (side == 'after' and 'New version · ' or 'Old version · ')
+    .. (#span.lines == 1 and 'line ' .. span.first or 'lines ' .. span.first .. '-' .. (span.first + #span.lines - 1))
+    .. ' · snapshot ' .. evidence[side]:sub(1, 8)
+  for _, line in ipairs(wrap(location, columns)) do table.insert(bar, line) end
+  local keys = 'Space next  b back  ' .. (present(card.before) and present(card.after) and 'Tab old/new  ' or '')
+    .. 'PgUp/Dn scroll  r replay  Esc explore  q quit'
+  for _, line in ipairs(wrap(keys, columns)) do table.insert(bar, line) end
+  local width = math.max(1, math.min(90, columns - 4))
   local title = wrap(index .. '/' .. #cards .. ' · ' .. card.title, width)
   local content = {}
   local function add(text, group)
@@ -374,34 +791,36 @@ local function render()
   end
   if side == 'after' and present(card.before) then
     add('Removed', 'TourRemoved')
+    content[#content].removed_heading = true
     for _, line in ipairs(card.before.lines) do
       for _, part in ipairs(split_cells('- ' .. line:gsub('[\r\n]+$', ''), width)) do
         table.insert(content, { { part, 'TourRemoved' } })
       end
     end
   end
-  local screen = math.max(1, vim.o.lines - vim.o.cmdheight)
+  local screen = math.max(1, vim.o.lines - vim.o.cmdheight - 1)
   while #title > math.max(1, screen - 3) do table.insert(content, 1, { { table.remove(title), 'TourTitle' } }) end
   local bar_limit = math.max(1, screen - #title - 2)
   while #bar > bar_limit do table.remove(bar) end
   local initial_available = screen - #bar
   local initial_gap = initial_available > #title + 2 and 1 or 0
-  local paging = #title + #content + initial_gap + #span.lines > initial_available
+  local paging = #title + #content + initial_gap + quote_height > initial_available
   if paging then
-    local digits = #tostring(#content + #span.lines)
-    local reserve = '  page ' .. string.rep('9', digits) .. '/' .. string.rep('9', digits)
-    if vim.fn.strdisplaywidth(bar[#bar] .. reserve) > vim.o.columns and #bar < bar_limit then
+    local digits = #tostring(#content + quote_height)
+    local reserve = '  Card page ' .. string.rep('9', digits) .. ' of ' .. string.rep('9', digits)
+    if vim.fn.strdisplaywidth(bar[#bar] .. reserve) > columns and #bar < bar_limit then
       table.insert(bar, '')
     end
   end
   local available = math.max(1, screen - #bar)
   local gap = available > #title + 2 and 1 or 0
-  local capacity = math.max(1, math.ceil(available / 2) - #title, available - #title - gap - #span.lines)
+  local capacity = math.max(1, math.ceil(available / 2) - #title, available - #title - gap - quote_height)
   local ranges, first = {}, 1
   while first <= #content do
     while first <= #content and (content[first].section or content[first].blank) do first = first + 1 end
     if first > #content then break end
     local last = math.min(#content, first + capacity - 1)
+    if content[last].removed_heading and last < #content and last > first then last = last - 1 end
     local extra = content[last].section and 2 or (content[last][1][2] == 'TourHeading' and 1 or 0)
     if extra > 0 and last + extra <= #content then
       if last + extra - first + 1 <= available - #title - gap - 1 then
@@ -423,11 +842,12 @@ local function render()
   local last_text = ranges[text_pages][2] - ranges[text_pages][1] + 1
   local shown = math.max(0, available - #title - gap - last_text)
   local code_capacity = math.max(1, available - #title - gap)
-  local pages = text_pages + math.ceil(math.max(0, #span.lines - shown) / code_capacity)
+  local pages = text_pages + math.ceil(math.max(0, quote_height - shown) / code_capacity)
+  total_pages = pages
   page = math.max(1, math.min(page, pages))
   if pages > 1 then
-    local indicator = 'page ' .. page .. '/' .. pages
-    if vim.fn.strdisplaywidth(bar[#bar] .. '  ' .. indicator) <= vim.o.columns then
+    local indicator = 'Card page ' .. page .. ' of ' .. pages
+    if vim.fn.strdisplaywidth(bar[#bar] .. '  ' .. indicator) <= columns then
       bar[#bar] = bar[#bar] == '' and indicator or bar[#bar] .. '  ' .. indicator
     else
       bar[#bar] = indicator
@@ -451,16 +871,14 @@ local function render()
     virtual[i] = line
   end
   if gap > 0 then table.insert(virtual, { { ' ', 'Normal' } }) end
-  local row = math.min(span.first + offset, span.first + #span.lines - 1)
+  local row = draw(offset)
+  show_header(buf, card.path, row, span.first + #span.lines - 1, columns)
   vim.api.nvim_buf_set_extmark(buf, namespace, row - 1, 0, { virt_lines = virtual, virt_lines_above = true, virt_lines_leftcol = true })
   for line = span.first - 1, span.first + #span.lines - 2 do
     vim.api.nvim_buf_set_extmark(buf, namespace, line, 0, { line_hl_group = 'TourFocus', sign_text = '▏', sign_hl_group = 'TourSign' })
   end
-  local count = vim.api.nvim_buf_line_count(buf)
-  if span.first > 1 then vim.api.nvim_buf_set_extmark(buf, namespace, 0, 0, { end_row = span.first - 1, hl_group = 'TourDim', hl_eol = true, priority = 200 }) end
-  if span.first + #span.lines - 1 < count then vim.api.nvim_buf_set_extmark(buf, namespace, span.first + #span.lines - 1, 0, { end_row = count, hl_group = 'TourDim', hl_eol = true, priority = 200 }) end
   vim.api.nvim_win_set_cursor(0, { row, 0 })
-  local spare = math.max(0, available - #virtual - (#span.lines - offset))
+  local spare = math.max(0, available - #virtual - (quote_height - offset))
   local topline = page > text_pages and row or math.max(1, row - math.floor(spare / 2))
   vim.fn.winrestview({ lnum = row, topline = topline, topfill = topline == row and #virtual or 0 })
 end
@@ -485,8 +903,16 @@ local function set_maps()
         end
       end)
       if active then
-        map('<Space>', function() index = math.min(index + 1, #cards); side = 'after'; page = 1; render() end)
-        map('b', function() index = math.max(index - 1, 1); side = 'after'; page = 1; render() end)
+        map('<Space>', function()
+          if page < total_pages then page = page + 1
+          elseif index < #cards then index = index + 1; side = 'after'; page = 1 end
+          render()
+        end)
+        map('b', function()
+          if page > 1 then page = page - 1
+          elseif index > 1 then index = index - 1; side = 'after'; page = math.huge end
+          render()
+        end)
         map('r', function() index = 1; side = 'after'; page = 1; render() end)
         map('<Tab>', function()
           if present(cards[index].before) and present(cards[index].after) then
@@ -502,4 +928,4 @@ end
 
 vim.api.nvim_create_user_command('Tour', function() active = true; set_maps(); render() end, {})
 vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = function() vim.bo.buflisted = false; set_maps(); render() end })
-vim.api.nvim_create_autocmd('VimResized', { callback = function() if active then render() else show_bar({ 'Esc return  q finish' }) end end })
+vim.api.nvim_create_autocmd('VimResized', { callback = function() if active then render() else layout_files(cards[index].path); show_bar({ 'Esc return  q finish' }) end end })

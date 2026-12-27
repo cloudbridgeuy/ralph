@@ -216,7 +216,7 @@ end
 local function key(s)
   vim.fn.chansend(job, s)
 end
-local notice = 'Quotes checked against git. The explanation was not checked.'
+local notice = 'Code matches git. The story is AI-written and may be wrong.'
 see('Escape made a decision disappear')
 see(notice)
 {actions}
@@ -245,7 +245,7 @@ fn every_card_shows_quote_notice_with_or_without_brief_at_80x24() {
         (BriefNotice::Used, ""),
         (
             BriefNotice::Missing,
-            "Plan missing. This tour uses the ticket and code.",
+            "No plan file was found, so the story uses the ticket and code.",
         ),
         (
             BriefNotice::Unsafe,
@@ -279,9 +279,9 @@ fn source_line_displays_eight_revision_characters() {
         BriefNotice::Used,
         sample_story(),
         r#"
-see('After 8418b831 ·')
+see('New version · line 1 · snapshot 8418b831')
 key('\t')
-see('Before 3831ba5b ·')
+see('Old version · line 1 · snapshot 3831ba5b')
 "#,
     )
     .unwrap();
@@ -297,12 +297,12 @@ key(' ')
 see('One hint had two jobs')
 key('b')
 see('Escape made a decision disappear')
-see('After 8418b831')
+see('New version · line 1 · snapshot 8418b831')
 key('\t')
-see('Before 3831ba5b')
+see('Old version · line 1 · snapshot 3831ba5b')
 see('self.pane.hint = None;')
 key('\t')
-see('After 8418b831')
+see('New version · line 1 · snapshot 8418b831')
 see('Event::AskedInReader(kind)')
 key(' ')
 see('One hint had two jobs')
@@ -343,7 +343,9 @@ end
 resize(132, 40)
 wait_for(function() return not contains(whole) end, 'title did not wrap at 90 columns')
 local function title_preserved()
-  local text = screen():gsub('│ ', ''):gsub('%s+', ' ')
+  local rows = vim.split(screen(), '\n')
+  for i, row in ipairs(rows) do rows[i] = row:match('^(.+)│') or row end
+  local text = table.concat(rows, ' '):gsub('│ ', ''):gsub('%s+', ' ')
   return text:find(whole, 1, true) ~= nil
 end
 wait_for(title_preserved, 'wrapped title lost text')
@@ -453,9 +455,95 @@ buf = original
 "#).unwrap();
 }
 
+#[path = "tour/context.rs"]
+mod context;
 #[path = "tour/markdown.rs"]
 mod markdown;
 #[path = "tour/paging.rs"]
 mod paging;
 #[path = "tour/syntax.rs"]
 mod syntax;
+
+#[test]
+fn changed_files_sidebar_groups_truncates_and_survives_resize() {
+    let mut evidence = sample_evidence();
+    for path in [
+        "first/very-long-identical-folder-tail/src/config/check.rs",
+        "second/very-long-identical-folder-tail/src/config/check.rs",
+        "unicode/src/config/非常に長いファイル名非常に長いファイル名.rs",
+    ] {
+        evidence.files.push(SourceFile {
+            path: path.into(),
+            before: Some("old\n".into()),
+            after: Some("new\n".into()),
+        });
+    }
+    play_with_evidence(BriefNotice::Used, sample_story(), evidence, r#"
+local function resize(w)
+  vim.o.columns = w
+  vim.o.lines = math.max(vim.o.lines, 25)
+  vim.cmd('wincmd =')
+  vim.cmd('resize 24')
+  assert(vim.fn.jobresize(job, w, 24) == 1)
+end
+for _, width in ipairs({112, 113, 112, 113}) do
+  resize(width)
+  local s = settled(width == 113 and 'Changed files' or notice)
+  if width == 112 then
+    assert(not contains('Changed files', s), 'sidebar visible at 112 columns\n' .. s)
+  else
+    assert(contains('Changed files · 6', s), 'sidebar count missing\n' .. s)
+    local folders, files = {}, {}
+    for row in s:gmatch('[^\n]+') do
+      local sidebar = row:match('^.+│(.*)$')
+      if sidebar and sidebar:find('', 1, true) then folders[#folders+1] = sidebar end
+      if sidebar and sidebar:find('', 1, true) then files[#files+1] = sidebar end
+      if sidebar and (sidebar:find('', 1, true) or sidebar:find('', 1, true)) then
+        assert(vim.fn.strdisplaywidth(sidebar) <= 26, 'sidebar row too wide: ' .. sidebar)
+      end
+    end
+    assert(#folders == 6, 'folder rows missing\n' .. s)
+    local first, second = vim.trim(folders[4]), vim.trim(folders[5])
+    assert(first ~= second and first:find('src/config/', 1, true) and second:find('src/config/', 1, true) and first:find('…', 1, true) and second:find('…', 1, true), 'folder paths indistinguishable\n' .. s)
+    assert(#files == 6 and vim.trim(files[6]):find('…', 1, true) and vim.trim(files[6]):match('%.rs$'), 'file rows or extension missing\n' .. s)
+    assert(contains('Event::AskedInReader(kind)', s), 'code focus missing\n' .. s)
+  end
+end
+"#).unwrap();
+}
+
+#[test]
+fn changed_files_sidebar_scrolls_to_selected_file() {
+    let mut evidence = sample_evidence();
+    for n in (1..=30).rev() {
+        evidence.files.insert(
+            0,
+            SourceFile {
+                path: format!("extra/folder_{n:02}/file_{n:02}.rs"),
+                before: Some("old\n".into()),
+                after: Some("new\n".into()),
+            },
+        );
+    }
+    play_with_evidence(
+        BriefNotice::Used,
+        sample_story(),
+        evidence,
+        r#"
+vim.o.columns = 113
+vim.o.lines = math.max(vim.o.lines, 25)
+vim.cmd('wincmd =')
+vim.cmd('resize 24')
+assert(vim.fn.jobresize(job, 113, 24) == 1)
+local s = settled(notice)
+local rows = vim.split(s, '\n')
+local selected
+for n, row in ipairs(rows) do
+  if row:find('›', 1, true) and row:find('run.rs', 1, true) then selected = n end
+end
+assert(selected and selected <= #rows - 4, 'selected file hidden by footer\n' .. s)
+assert(contains('Event::AskedInReader(kind)', s), 'code focus missing\n' .. s)
+"#,
+    )
+    .unwrap();
+}
