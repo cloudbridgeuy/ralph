@@ -80,17 +80,6 @@ impl Writer {
         waiting_line(identity.harness, &identity.model, identity.tools)
     }
 
-    pub(crate) fn write(self, prompt: &str) -> (Result<String, TourError>, String) {
-        let cancel = CancelToken::default();
-        let _armed = crate::signal::arm(&cancel);
-        let (reply, cost) = self.write_until(prompt, &cancel, text::invoke_tour_text);
-        if cancel.is_cancelled() {
-            (Err(TourError::Cancelled), cost)
-        } else {
-            (reply, cost)
-        }
-    }
-
     pub(crate) fn write_until(
         self,
         prompt: &str,
@@ -543,6 +532,36 @@ mod tests {
             }
             assert!(!cost.contains("$0"), "{cost}");
         }
+    }
+
+    #[test]
+    fn only_a_cancelled_local_writer_error_becomes_cancelled(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::chat::tour::{local_reply, TourError};
+        let dir = tempfile::tempdir()?;
+        let config = tour_config(&format!(
+            "[tour]\nharness = 'claude'\nmodel = '{TOUR_MODEL}'\n[usage]\nledger = '{}'",
+            dir.path().join("ledger.jsonl").display()
+        ));
+        for (stopped, rejected) in [(false, true), (true, false), (true, true)] {
+            let writer = TourWriter::from_config(&config, &tour_worker())?;
+            let cancel = ralph_core::cancel::CancelToken::default();
+            let sent = writer.write_until("prompt", &cancel, |_, _, token| {
+                if stopped {
+                    token.cancel();
+                }
+                tour_native_attempt("claude", rejected)
+            });
+            assert_eq!(sent.0.is_err(), rejected);
+            let (reply, cost) = local_reply(&cancel, sent);
+            assert_eq!(cost.matches("100 in").count(), 1);
+            match (stopped, rejected) {
+                (true, true) => assert!(matches!(reply, Err(TourError::Cancelled)), "{reply:?}"),
+                (_, true) => assert!(matches!(reply, Err(TourError::Failed(_)))),
+                (_, false) => assert_eq!(reply?.trim(), "raw story"),
+            }
+        }
+        Ok(())
     }
 
     #[test]

@@ -485,6 +485,7 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
 
 #[cfg(test)]
 mod tests {
+    mod saved;
     mod tour_sign;
 
     use super::super::deliver::tour_with;
@@ -664,6 +665,7 @@ mod tests {
     }
 
     struct Toured {
+        config: tempfile::TempDir,
         output: String,
         sent: Vec<ClientMsg>,
         played: Vec<(String, Vec<String>)>,
@@ -686,6 +688,7 @@ mod tests {
         if ctrl_c == CtrlC::BeforeReply {
             cancel.cancel();
         }
+        let config = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
         let mut played = Vec::new();
         let mut early = server.try_clone().unwrap();
         let flow = tour_with(
@@ -701,9 +704,9 @@ mod tests {
                     "the request was sent before the client checks"
                 );
                 early.set_nonblocking(false).unwrap();
-                ready
+                ready.map(|()| ((), config.path().to_owned()))
             },
-            |(), checked, notices| {
+            |_, checked, notices| {
                 played.push((checked.encode(), notices.to_vec()));
                 Ok(())
             },
@@ -722,6 +725,7 @@ mod tests {
             .collect();
         let output = captured.lock().unwrap().clone();
         Toured {
+            config,
             output,
             sent,
             played,

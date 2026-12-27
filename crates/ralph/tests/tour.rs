@@ -176,8 +176,9 @@ vim.o.lines = 24
 vim.cmd('enew')
 local buf = vim.api.nvim_get_current_buf()
 local exit = nil
+local unsaved = false
 {setup}
-local job = vim.fn.jobstart({{vim.v.progpath, '--clean', '-n', '-i', 'NONE', '--cmd', [[lua local original=vim.fn.stdpath; vim.fn.stdpath=function(kind) if kind == 'data' then return vim.fn.getcwd() .. '/../isolated-data' end return original(kind) end]], '-u', './player.lua', '--cmd', [[lua _G.tour_bundle=vim.json.decode(table.concat(vim.fn.readfile('bundle.json','b'),'\n'))]]}}, {{term=true, on_exit=function(_, code) exit = code end}})
+local job = vim.fn.jobstart({{vim.v.progpath, '--clean', '-n', '-i', 'NONE', '--cmd', [[lua local original=vim.fn.stdpath; vim.fn.stdpath=function(kind) if kind == 'data' then return vim.fn.getcwd() .. '/../isolated-data' end return original(kind) end]], '-u', './player.lua', '--cmd', 'lua _G.tour_unsaved=' .. tostring(unsaved), '--cmd', [[lua _G.tour_bundle=vim.json.decode(table.concat(vim.fn.readfile('bundle.json','b'),'\n'))]]}}, {{term=true, on_exit=function(_, code) exit = code end}})
 assert(job > 0, 'child did not start')
 local function screen()
   return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
@@ -546,4 +547,38 @@ assert(contains('Event::AskedInReader(kind)', s), 'code focus missing\n' .. s)
 "#,
     )
     .unwrap();
+}
+
+#[test]
+fn disk_failure_keeps_the_warning_on_every_page() -> Result<(), Box<dyn std::error::Error>> {
+    let mut story = sample_story();
+    story["setup"]["passage"] = json!("one line\n".repeat(32));
+    play_with_setup(
+        BriefNotice::Missing,
+        story,
+        sample_evidence(),
+        "unsaved = true",
+        r#"
+local warning = 'Read-only · Quitting may lose the only copy'
+local function warned(marker)
+  local snapshot = settled(marker)
+  assert(contains(warning, snapshot), 'missing warning on ' .. marker .. '\n' .. snapshot)
+end
+warned('Card page 1 of')
+key('\027[6~')
+warned('Card page 2 of')
+key('\027')
+warned('Esc return')
+vim.o.columns = 120
+vim.o.lines = 45
+vim.cmd('wincmd =')
+vim.cmd('resize 44')
+assert(vim.fn.jobresize(job, 120, 44) == 1)
+warned('Esc return')
+key('\027')
+warned(notice)
+key('r')
+warned('Escape made a decision disappear')
+"#,
+    )
 }

@@ -17,7 +17,14 @@ fn ctrl_c_stops_writer_and_child_and_warns_of_charge() {
         .unwrap();
         let worker = ralph_core::worker::WorkerId::parse("test-worker").unwrap();
         let writer = Writer::from_config(&config, &worker).unwrap();
-        let (reply, _) = writer.write("test prompt");
+        let cancel = ralph_core::cancel::CancelToken::default();
+        let _armed = crate::signal::arm(&cancel);
+        let sent = writer.write_until(
+            "test prompt",
+            &cancel,
+            crate::memory_pass::text::invoke_tour_text,
+        );
+        let (reply, _) = crate::chat::tour::local_reply(&cancel, sent);
         std::fs::write("result", reply.unwrap_err().to_string()).unwrap();
         return;
     }
@@ -98,8 +105,7 @@ fn ctrl_c_stops_writer_and_child_and_warns_of_charge() {
         .unwrap();
     assert!(status.success());
     let message = std::fs::read_to_string(result).unwrap();
-    assert!(message.contains("cancelled"), "{message}");
-    assert!(message.contains("A charge may apply"), "{message}");
+    assert_eq!(message, "Tour cancelled. A charge may apply.");
     assert_eq!(
         unsafe { libc::kill(pids[1], 0) },
         -1,

@@ -2,6 +2,7 @@
 #![cfg_attr(not(test), deny(clippy::too_many_arguments))]
 
 pub mod ansi;
+mod atomic_file;
 mod chat;
 mod cli;
 mod clipboard;

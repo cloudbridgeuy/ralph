@@ -418,6 +418,10 @@ fn sensitive(text: &str) -> bool {
     .any(|marker| lower.contains(marker))
 }
 
+pub(super) fn excluded(path: &str, before: Option<&str>, after: Option<&str>) -> bool {
+    secret_path(path) || before.into_iter().chain(after).any(sensitive)
+}
+
 fn secret_path(path: &str) -> bool {
     path.split('/').any(|part| {
         matches!(part, ".env" | "credentials" | "id_rsa" | "id_ed25519")
@@ -490,12 +494,7 @@ fn changed_files(
         if before == after {
             continue;
         }
-        if secret_path(path)
-            || before
-                .iter()
-                .chain(after.iter())
-                .any(|text| sensitive(text))
-        {
+        if excluded(path, before.as_deref(), after.as_deref()) {
             skips.push(format!("Skipped {path}: possible secret"));
             continue;
         }
@@ -571,7 +570,7 @@ pub(super) struct Brief {
     text: BriefText,
 }
 
-fn owned(metadata: &std::fs::Metadata) -> bool {
+pub(super) fn owned(metadata: &std::fs::Metadata) -> bool {
     metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0
 }
 
@@ -588,7 +587,11 @@ fn open_root(root: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn open_child(parent: &File, name: &str, directory: bool) -> Result<File, std::io::Error> {
+pub(super) fn open_child(
+    parent: &File,
+    name: &str,
+    directory: bool,
+) -> Result<File, std::io::Error> {
     let name = std::ffi::CString::new(name).map_err(std::io::Error::other)?;
     let flags = libc::O_RDONLY
         | libc::O_NOFOLLOW

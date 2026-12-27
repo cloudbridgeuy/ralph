@@ -1,13 +1,15 @@
 mod player;
 mod source;
+pub(crate) mod store;
 pub(crate) mod writer;
 
 #[cfg(test)]
 mod tests;
 
+use ralph_core::tour::saved::ChatOrigin;
 use ralph_core::tour::{self, CheckedBundle, Evidence};
 use ralph_core::worker::WorkerId;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -17,6 +19,14 @@ const PLANS: &str = "/tmp/ralph-plans";
 pub(crate) enum TourError {
     Cancelled,
     Failed(String),
+}
+
+impl std::error::Error for TourError {}
+
+impl From<&str> for TourError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.into())
+    }
 }
 
 impl From<String> for TourError {
@@ -86,8 +96,13 @@ pub(crate) fn ready() -> Result<Ready, String> {
 }
 
 impl Ready {
-    pub(crate) fn play(self, checked: &CheckedBundle, notices: &[String]) -> Result<(), String> {
-        self.0.play(checked, notices)
+    pub(crate) fn play(
+        self,
+        checked: &CheckedBundle,
+        notices: &[String],
+        status: &store::Publication,
+    ) -> Result<(), String> {
+        self.0.play(checked, notices, status)
     }
 }
 
@@ -186,10 +201,10 @@ fn run_with<R: Into<Written>>(
     ticket: Option<&str>,
     probe: impl FnOnce() -> Result<String, String>,
     write: impl FnOnce(&str) -> Result<R, TourError>,
-    play: impl FnOnce(&CheckedBundle) -> Result<(), String>,
+    play: impl FnOnce(&CheckedBundle) -> Result<(), TourError>,
 ) -> Result<(), TourError> {
     check_version(&probe()?)?;
-    Ok(play(&generate(evidence, ticket, write)?)?)
+    play(&generate(evidence, ticket, write)?)
 }
 
 pub(crate) fn charged(error: TourError, harness: &str) -> TourError {
@@ -209,8 +224,9 @@ pub(super) fn run(
     cwd: &Path,
     worker: &WorkerId,
     out: &mut dyn Write,
+    origin: ChatOrigin,
 ) -> io::Result<()> {
-    if let Err(error) = run_local(store, cwd, worker, out) {
+    if let Err(error) = run_local(store, cwd, worker, out, origin) {
         writeln!(out, "{}", closing_line(&error, worker))?;
     }
     out.flush()
@@ -222,41 +238,81 @@ fn say(out: &mut dyn Write, line: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn local_reply(cancel: &ralph_core::cancel::CancelToken, (reply, cost): Sent) -> Sent {
+    if reply.is_err() && cancel.is_cancelled() {
+        (Err(TourError::Cancelled), cost)
+    } else {
+        (reply, cost)
+    }
+}
+
 fn run_local(
     store: &Path,
     cwd: &Path,
     worker: &WorkerId,
     out: &mut dyn Write,
+    origin: ChatOrigin,
 ) -> Result<(), TourError> {
     let gathered = Gathered::capture(store, cwd, worker, out)?;
-    let player = RefCell::new(None);
-    let launched = Cell::new(None);
-    run_with(
+    let player = ready()?;
+    say(out, store::RETENTION)?;
+    let recording = store::Recording::prepare(
+        store::Store::new(&ralph_server::config::config_dir()),
+        worker,
+        origin,
+    )?;
+    let draft = gathered.draft(store, worker)?;
+    say(out, &draft.writer.waiting())?;
+    let harness = draft.writer.identity().harness;
+    let cancel = ralph_core::cancel::CancelToken::default();
+    let _armed = crate::signal::arm(&cancel);
+    let cost = RefCell::new(None);
+    let version = player.0.version.clone();
+    let result = run_with(
         &gathered.pinned.evidence,
         Some(&gathered.key),
-        || {
-            let ready = ready()?;
-            let version = ready.0.version.clone();
-            player.replace(Some(ready));
-            Ok(version)
-        },
+        || Ok(version),
         |_| {
-            let draft = gathered.draft(store, worker)?;
-            say(out, &draft.writer.waiting())?;
-            launched.set(Some(draft.writer.identity().harness));
-            draft.write(&gathered, writer::Writer::write, |cost| say(out, &cost))
+            draft.write(
+                &gathered,
+                |writer, prompt| {
+                    local_reply(
+                        &cancel,
+                        writer.write_until(
+                            prompt,
+                            &cancel,
+                            crate::memory_pass::text::invoke_tour_text,
+                        ),
+                    )
+                },
+                |usage| {
+                    cost.replace(Some(usage));
+                    Ok(())
+                },
+            )
         },
         |checked| {
             let notices = gathered.notices()?;
-            player
-                .borrow_mut()
-                .take()
-                .ok_or("Neovim player unavailable after the probe")?
-                .play(checked, &notices)
+            recording.finish(
+                checked,
+                &notices,
+                |status| {
+                    let _ = say(out, &status.message());
+                    if let Some(usage) = cost.take() {
+                        let _ = say(out, &usage);
+                    }
+                },
+                |status| {
+                    if cancel.is_cancelled() {
+                        return Err(TourError::Cancelled);
+                    }
+                    Ok(player.play(checked, &notices, status)?)
+                },
+            )
         },
-    )
-    .map_err(|error| match launched.get() {
-        Some(harness) => charged(error, harness),
-        None => error,
-    })
+    );
+    if let Some(usage) = cost.take() {
+        say(out, &usage)?;
+    }
+    result.map_err(|e| charged(e, harness))
 }

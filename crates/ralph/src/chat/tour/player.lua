@@ -552,6 +552,10 @@ local function close_bar()
   bar_win = nil
 end
 
+local function warning(columns)
+  return _G.tour_unsaved and wrap('Read-only · Quitting may lose the only copy', columns) or {}
+end
+
 local function show_bar(lines)
   close_bar()
   bar_buf = bar_buf or scratch({})
@@ -565,6 +569,12 @@ local function show_bar(lines)
     width = vim.o.columns, height = #lines, style = 'minimal', focusable = false, zindex = 50,
   })
   vim.wo[bar_win].winhighlight = 'Normal:TourBar'
+end
+
+local function explore_bar()
+  local lines = warning(vim.o.columns)
+  table.insert(lines, 'Esc return  q finish')
+  show_bar(lines)
 end
 
 local syntax_spans = {}
@@ -738,7 +748,7 @@ local function render()
   vim.wo.wrap = false
   local columns = layout_files(card.path)
   local quote_height, draw = prepare_quote(buf, span, columns)
-  local bar = {}
+  local bar = warning(columns)
   for _, line in ipairs(wrap(notice, columns)) do table.insert(bar, line) end
   if index == 1 and briefs[evidence.brief] then
     for _, line in ipairs(wrap(briefs[evidence.brief], columns)) do table.insert(bar, line) end
@@ -850,7 +860,7 @@ local function render()
     if vim.fn.strdisplaywidth(bar[#bar] .. '  ' .. indicator) <= columns then
       bar[#bar] = bar[#bar] == '' and indicator or bar[#bar] .. '  ' .. indicator
     else
-      bar[#bar] = indicator
+      if not _G.tour_unsaved or #bar > 1 then bar[#bar] = indicator end
     end
   end
   show_bar(bar)
@@ -898,7 +908,7 @@ local function set_maps()
           render()
         else
           clear_marks()
-          show_bar({ 'Esc return  q finish' })
+          explore_bar()
           set_maps()
         end
       end)
@@ -928,4 +938,4 @@ end
 
 vim.api.nvim_create_user_command('Tour', function() active = true; set_maps(); render() end, {})
 vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = function() vim.bo.buflisted = false; set_maps(); render() end })
-vim.api.nvim_create_autocmd('VimResized', { callback = function() if active then render() else layout_files(cards[index].path); show_bar({ 'Esc return  q finish' }) end end })
+vim.api.nvim_create_autocmd('VimResized', { callback = function() if active then render() else layout_files(cards[index].path); explore_bar() end end })
