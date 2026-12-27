@@ -177,7 +177,7 @@ fn card_rejections_explain_the_specific_failure_safely() {
         ),
         (
             "passage",
-            json!("bad\npassage"),
+            json!("bad\tpassage"),
             "card 3: passage contains control characters",
         ),
         ("title", json!("Setup"), "card 3: duplicate title"),
@@ -474,4 +474,57 @@ fn writer_error_duplicate_card_field() {
         1,
     );
     assert!(check(&raw, &evidence()).is_err());
+}
+
+#[test]
+fn formatted_fields_accept_line_feeds_and_enforce_controls_and_limits() {
+    for field in ["passage", "now", "gap", "risk"] {
+        let set = |value: &mut Value, text: String| {
+            if field == "passage" {
+                value["setup"][field] = json!(text);
+            } else {
+                value["conclusion"][field] = json!(text);
+            }
+        };
+        let mut valid = story();
+        set(&mut valid, format!("**{}**\n`x`", "x".repeat(592)));
+        let checked = check(&valid.to_string(), &evidence()).unwrap();
+        assert!(CheckedBundle::decode(&checked.encode()).is_ok());
+        let mut encoded: Value = serde_json::from_str(&checked.encode()).unwrap();
+        for control in ['\t', '\r', '\u{1b}', '\0', '\u{7f}'] {
+            let text = format!("a{control}b");
+            let mut invalid = story();
+            set(&mut invalid, text.clone());
+            assert!(check(&invalid.to_string(), &evidence()).is_err());
+            set(&mut encoded["story"], text);
+            assert!(CheckedBundle::decode(&encoded.to_string()).is_err());
+        }
+        let text = format!("**{}**\n`x`", "x".repeat(593));
+        let mut invalid = story();
+        set(&mut invalid, text.clone());
+        assert!(check(&invalid.to_string(), &evidence()).is_err());
+        set(&mut encoded["story"], text);
+        assert!(CheckedBundle::decode(&encoded.to_string()).is_err());
+    }
+}
+
+#[test]
+fn title_and_log_reject_line_feeds_and_title_counts_markers() {
+    let mut valid = story();
+    valid["setup"]["title"] = json!(format!("**{}**", "x".repeat(96)));
+    let checked = check(&valid.to_string(), &evidence()).unwrap();
+    assert!(CheckedBundle::decode(&checked.encode()).is_ok());
+    for title in ["bad\ntitle".to_owned(), format!("**{}**", "x".repeat(97))] {
+        valid["setup"]["title"] = json!(title);
+        assert!(check(&valid.to_string(), &evidence()).is_err());
+        let mut encoded: Value = serde_json::from_str(&checked.encode()).unwrap();
+        encoded["story"]["setup"]["title"] = json!(title);
+        assert!(CheckedBundle::decode(&encoded.to_string()).is_err());
+    }
+    let mut invalid = evidence();
+    invalid.logs[0].name = "bad\nlog".into();
+    assert!(check(&story().to_string(), &invalid).is_err());
+    let mut encoded: Value = serde_json::from_str(&checked.encode()).unwrap();
+    encoded["evidence"]["logs"][0]["name"] = json!("bad\nlog");
+    assert!(CheckedBundle::decode(&encoded.to_string()).is_err());
 }

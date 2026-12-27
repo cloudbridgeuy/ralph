@@ -161,6 +161,10 @@ fn safe_diagnostic(message: &str) -> String {
         .collect()
 }
 
+fn prose_controls_ok(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() && c != '\n')
+}
+
 fn text_ok(text: &str) -> bool {
     !text.trim().is_empty() && !text.chars().any(char::is_control)
 }
@@ -276,7 +280,7 @@ fn hydrate(
                 "card {index}: {name} is empty (limit {limit} characters)"
             )));
         }
-        if text.chars().any(char::is_control) {
+        if !prose_controls_ok(text) || (name == "title" && text.contains('\n')) {
             return Err(reject(format!(
                 "card {index}: {name} contains control characters"
             )));
@@ -349,7 +353,7 @@ fn validate_metadata<C>(story: &Story<C>, evidence: &Evidence) -> Result<(), Rej
         ("gap", &story.conclusion.gap),
         ("risk", &story.conclusion.risk),
     ] {
-        if !bounded(text, 600) {
+        if text.trim().is_empty() || !prose_controls_ok(text) || text.chars().count() > 600 {
             return Err(reject(format!(
                 "card {index}: invalid {name} (limit 600 characters)"
             )));
