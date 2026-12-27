@@ -140,7 +140,17 @@ fn play_sample(
 fn play_with_evidence(
     brief: BriefNotice,
     story: Value,
+    evidence: Evidence,
+    actions: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    play_with_setup(brief, story, evidence, "", actions)
+}
+
+fn play_with_setup(
+    brief: BriefNotice,
+    story: Value,
     mut evidence: Evidence,
+    setup: &str,
     actions: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let player = std::path::Path::new("src/chat/tour/player.lua");
@@ -150,10 +160,12 @@ fn play_with_evidence(
         player.display()
     );
     let dir = tempfile::tempdir()?;
+    let run = dir.path().join("run");
+    std::fs::create_dir(&run)?;
     evidence.brief = brief;
     let bundle = check(&writer_story(story).to_string(), &evidence)?;
-    std::fs::copy(player, dir.path().join("player.lua"))?;
-    std::fs::write(dir.path().join("bundle.json"), bundle.encode())?;
+    std::fs::copy(player, run.join("player.lua"))?;
+    std::fs::write(run.join("bundle.json"), bundle.encode())?;
     let driver = format!(
         r#"
 vim.o.laststatus = 0
@@ -164,16 +176,39 @@ vim.o.lines = 24
 vim.cmd('enew')
 local buf = vim.api.nvim_get_current_buf()
 local exit = nil
-local job = vim.fn.jobstart({{vim.v.progpath, '--clean', '-n', '-i', 'NONE', '-u', './player.lua', '--cmd', [[lua _G.tour_bundle=vim.json.decode(table.concat(vim.fn.readfile('bundle.json','b'),'\n'))]]}}, {{term=true, on_exit=function(_, code) exit = code end}})
+{setup}
+local job = vim.fn.jobstart({{vim.v.progpath, '--clean', '-n', '-i', 'NONE', '--cmd', [[lua local original=vim.fn.stdpath; vim.fn.stdpath=function(kind) if kind == 'data' then return vim.fn.getcwd() .. '/../isolated-data' end return original(kind) end]], '-u', './player.lua', '--cmd', [[lua _G.tour_bundle=vim.json.decode(table.concat(vim.fn.readfile('bundle.json','b'),'\n'))]]}}, {{term=true, on_exit=function(_, code) exit = code end}})
 assert(job > 0, 'child did not start')
 local function screen()
   return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
 end
-local function contains(s)
-  return screen():find(s, 1, true) ~= nil
+local function contains(s, snapshot)
+  return (snapshot or screen()):find(s, 1, true) ~= nil
 end
-local function wait_for(predicate, label)
-  assert(vim.wait(5000, predicate, 10), label .. '\n' .. screen())
+local function wait_for(predicate, label, limit)
+  assert(vim.wait(limit or 5000, predicate, 10), (type(label) == 'function' and label() or label) .. '\n' .. screen())
+end
+local function settled(expected, label)
+  local last, changed
+  wait_for(function()
+    local current, now = screen(), vim.uv.hrtime()
+    if current ~= last then last, changed = current, now end
+    return current:find(expected, 1, true) ~= nil and now - changed >= 100000000
+  end, label or ('missing ' .. expected))
+  return last
+end
+local function read_json(path, label, limit)
+  local value, reason = nil, 'missing'
+  wait_for(function()
+    if vim.fn.filereadable(path) ~= 1 then reason = 'missing'; return false end
+    local read, lines = pcall(vim.fn.readfile, path)
+    if not read then reason = 'missing'; return false end
+    local decoded, result = pcall(vim.json.decode, table.concat(lines, '\n'))
+    if not decoded then reason = 'undecodable'; return false end
+    value = result
+    return true
+  end, function() return label .. ': ' .. reason end, limit)
+  return value
 end
 local function see(s)
   wait_for(function() return contains(s) end, 'missing ' .. s)
@@ -191,10 +226,10 @@ assert(exit == 0, 'child exited ' .. tostring(exit))
 vim.cmd('qa!')
 "#
     );
-    std::fs::write(dir.path().join("driver.lua"), driver)?;
+    std::fs::write(run.join("driver.lua"), driver)?;
     let output = std::process::Command::new("nvim")
         .args(["--clean", "-n", "-i", "NONE", "-l", "driver.lua"])
-        .current_dir(dir.path())
+        .current_dir(&run)
         .output()?;
     assert!(
         output.status.success(),
@@ -306,59 +341,19 @@ local function resize(w, h)
   assert(size == h .. ' ' .. w, 'PTY rows and columns: ' .. size)
 end
 resize(132, 40)
-see(whole)
+wait_for(function() return not contains(whole) end, 'title did not wrap at 90 columns')
+local function title_preserved()
+  local text = screen():gsub('│ ', ''):gsub('%s+', ' ')
+  return text:find(whole, 1, true) ~= nil
+end
+wait_for(title_preserved, 'wrapped title lost text')
+see('literal title followed by a')
 see(notice)
 resize(80, 24)
-wait_for(function() return not contains(whole) end, 'title did not rewrap')
+wait_for(function() return not contains('literal title followed by a') end, 'title did not rewrap')
+wait_for(title_preserved, 'narrow title lost text')
+see('followed by a visible suffix')
 see(notice)
-"#,
-    ).unwrap();
-}
-#[test]
-fn inline_story_uses_rust_syntax_and_removed_virtual_lines() {
-    play_sample(
-        BriefNotice::Used,
-        sample_story(),
-        r#"
-key(' ')
-see('One hint had two jobs')
-local probe = [[
-local marks = vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, {details=true})
-local focus = false
-for _, mark in ipairs(marks) do
-  for _, group in ipairs({mark[4].hl_group or '', mark[4].line_hl_group or ''}) do
-    if group ~= '' then
-      local hl = vim.api.nvim_get_hl(0, {name=group, link=false})
-      focus = focus or (mark[2] == 2 and hl.bg ~= nil and hl.fg == nil and not hl.bold)
-    end
-  end
-end
-local result = {syntax=vim.bo.syntax, filetype=vim.bo.filetype, keyword=vim.fn.synIDattr(vim.fn.synID(3,13,1),'name'), marks=marks, focus=focus}
-vim.fn.writefile({vim.json.encode(result)}, 'probe.json')
-]]
-vim.fn.writefile(vim.split(probe, '\n'), 'probe.lua')
-key(':luafile probe.lua\r')
-wait_for(function() return vim.fn.filereadable('probe.json') == 1 end, 'probe missing')
-local result = vim.json.decode(table.concat(vim.fn.readfile('probe.json'), '\n'))
-assert(result.syntax == 'rust', 'Rust syntax not enabled')
-assert(result.filetype == '', 'filetype must stay empty')
-assert(result.keyword:match('^rust'), 'Rust keyword has no Rust syntax group')
-local title, passage, removed = false, false, false
-for _, mark in ipairs(result.marks) do
-  local detail = mark[4]
-  if detail.virt_lines then
-    local text = vim.json.encode(detail.virt_lines)
-    title = title or (mark[2] == 2 and detail.virt_lines_above and text:find('One hint had two jobs', 1, true) ~= nil)
-    passage = passage or (mark[2] == 2 and detail.virt_lines_above and text:find('Press', 1, true) ~= nil)
-    removed = removed or (mark[2] == 2 and detail.virt_lines_above and text:find('self.pane.hint.is_some', 1, true) ~= nil)
-  end
-end
-assert(title and passage and removed and result.focus, 'missing inline story, removed lines, or background focus')
-local text = screen()
-local old = text:find('self.pane.hint.is_some', 1, true)
-local new = text:find('self.pane.question_was_relayed', 1, true)
-assert(old and new and old < new, 'removed line must precede changed source')
-assert(not text:find('self.pane.question_was_relayed', new + 1, true), 'added line duplicated')
 "#,
     ).unwrap();
 }
@@ -373,7 +368,8 @@ key(' ')
 see('One hint had two jobs')
 key('\027')
 wait_for(function() return not contains(notice) and not contains('One hint had two jobs') end, 'card did not hide')
-assert(contains('Esc return') and contains('q finish'), 'exploration guidance missing')
+local snapshot = settled('Esc return')
+assert(contains('Esc return', snapshot) and contains('q finish', snapshot), 'exploration guidance missing')
 key('\027')
 see('One hint had two jobs')
 see(notice)
@@ -393,10 +389,11 @@ for _, title in ipairs({'One hint had two jobs', 'Tell the pane where to look', 
   key(' ')
   see(title)
 end
-assert(contains('escape_keeps_the_permission_hint_without_an_output_pane'), 'first test name missing')
-assert(contains('unhinted_question_mark_reopens_without_sending_an_answer'), 'second test name missing')
-assert(contains('Passed'), 'test result missing')
-assert(not contains('Test logs 1, 2'), 'raw log identifiers shown')
+local snapshot = settled('Follow the refusal to the worker')
+assert(contains('escape_keeps_the_permission_hint_without_an_output_pane', snapshot), 'first test name missing')
+assert(contains('unhinted_question_mark_reopens_without_sending_an_answer', snapshot), 'second test name missing')
+assert(contains('Passed', snapshot), 'test result missing')
+assert(not contains('Test logs 1, 2', snapshot), 'raw log identifiers shown')
 "#,
     ).unwrap();
 }
@@ -413,151 +410,52 @@ for _, title in ipairs({'One hint had two jobs', 'Tell the pane where to look', 
   key(' ')
   see(title)
 end
-assert(contains('Tests unknown'), 'unknown result missing')
-assert(not contains('Passed'), 'unknown tests marked passed')
+local snapshot = settled('Follow the refusal to the worker')
+assert(contains('Tests unknown', snapshot), 'unknown result missing')
+assert(not contains('Passed', snapshot), 'unknown tests marked passed')
 "#,
     ).unwrap();
 }
 
 #[test]
-fn fixed_bar_survives_scrolling_a_long_passage() {
-    let mut story = sample_story();
-    for field in ["now", "gap", "risk"] {
-        story["conclusion"][field] = json!(format!(
-            "{}{}",
-            "A long passage with many words. ".repeat(18),
-            if field == "risk" { "end marker" } else { "" }
-        ));
-    }
-    play_sample(
-        BriefNotice::Missing,
-        story,
-        r#"
-local brief = 'Plan missing. This tour uses the ticket and code.'
-assert(contains(brief), 'brief missing from first card')
-for _, title in ipairs({'One hint had two jobs', 'Tell the pane where to look', 'Keep the question within reach', 'The answer ends the wait', 'Follow the refusal to the worker'}) do
-  key(' ')
-  see(title)
-end
-assert(not contains('Test logs 1, 2'), 'raw log identifiers shown')
-key(string.rep('\027[6~', 6))
-see('end marker')
-assert(contains(notice), 'fixed notice disappeared')
-assert(contains('crates/ralph/tests/serve_connect/prompt_pane.rs') and contains('8418b831'), 'path or revision disappeared')
-assert(contains('Space') and contains('Tab'), 'keys disappeared')
-assert(contains('f.read') and contains('received.log'), 'focused source disappeared')
-"#,
-    ).unwrap();
-}
-
-fn play_paged(actions: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let mut evidence = sample_evidence();
-    let before: Vec<String> = (1..=16).map(|n| format!("removed_{n:02}\n")).collect();
-    let after: Vec<String> = (1..=22).map(|n| format!("quote_line_{n:02}\n")).collect();
-    evidence.files[0].before = Some(format!(
-        "{}separator one\n            if self.pane.hint.is_some() {{\n",
-        before.concat()
-    ));
-    evidence.files[0].after = Some(format!(
-        "{}separator one\n            if self.pane.question_was_relayed() {{\n",
-        after.concat()
-    ));
-    let mut story = sample_story();
-    story["setup"]["passage"] = json!("A short story about this change.");
-    story["setup"]["before"]["lines"] = json!(before);
-    story["setup"]["after"]["lines"] = json!(after);
-    story["middle"][0]["before"]["first"] = json!(18);
-    story["middle"][0]["after"]["first"] = json!(24);
-    play_with_evidence(BriefNotice::Used, story, evidence, actions)
-}
-
-#[test]
-fn long_quotes_leave_at_least_half_the_available_rows_for_story() {
-    play_paged(r#"
-local rows = vim.split(screen(), '\n')
-local notice_row
-for n, line in ipairs(rows) do if line:find(notice, 1, true) then notice_row = n break end end
-assert(notice_row, 'notice missing')
-local first_quote
-for n, line in ipairs(rows) do if line:find('quote_line_01', 1, true) then first_quote = n break end end
-assert(first_quote and first_quote - 1 >= math.ceil((notice_row - 1) / 2), 'story has less than half the available rows')
-see('A short story about this change.')
-"#).unwrap();
-}
-
-#[test]
-fn pages_reach_every_removed_and_quote_line_and_page_up_retraces() {
-    play_paged(r#"
-local pages, removed, quote = {}, {}, {}
-local total
-local function trimmed(s) return (s:gsub(' +\n', '\n'):gsub('[ \n]+$', '')) end
-while true do
-  local snapshot = screen()
-  local current, count = snapshot:match('page (%d+)/(%d+)')
-  assert(current and count, 'page marker missing')
-  current, count = tonumber(current), tonumber(count)
-  total = total or count
-  assert(count == total and current == #pages + 1, 'incorrect page marker')
-  assert(contains('Escape made a decision disappear'), 'title missing')
-  pages[#pages + 1] = trimmed(snapshot)
-  for n = 1, 16 do if snapshot:find(('removed_%02d'):format(n), 1, true) then removed[n] = true end end
-  for n = 1, 22 do if snapshot:find(('quote_line_%02d'):format(n), 1, true) then quote[n] = true end end
-  if current == count then break end
-  key('\027[6~')
-  wait_for(function() return screen():find(('page %d/%d'):format(current + 1, count), 1, true) ~= nil end, 'next page missing')
-end
-for n = 1, 16 do assert(removed[n], 'missing removed line ' .. n) end
-for n = 1, 22 do assert(quote[n], 'missing quote line ' .. n) end
-key('\027[6~')
-key('\027[5~')
-wait_for(function() return trimmed(screen()) == pages[#pages - 1] end, 'last PageDown changed page')
-for n = #pages - 2, 1, -1 do
-  key('\027[5~')
-  wait_for(function() return trimmed(screen()) == pages[n] end, 'PageUp did not retrace page ' .. n)
-end
-"#).unwrap();
-}
-
-#[test]
-fn narrow_bar_keeps_notice_location_keys_and_page_visible() {
-    play_paged(r#"
-vim.o.columns = 44
-vim.cmd('wincmd =')
-assert(vim.fn.jobresize(job, 44, 24) == 1)
-wait_for(function() local s = screen():gsub('%s+', ' '); return not contains(notice) and s:find(notice, 1, true) and s:find('page 1/', 1, true) end, 'resized bar missing')
-local s = screen():gsub('%s+', ' ')
-for _, text in ipairs({'8418b831', 'crates/ralph/src/chat/pane/run.rs', 'Space', 'Tab', 'q quit'}) do assert(s:find(text, 1, true), 'bar missing ' .. text) end
-"#).unwrap();
-}
-
-#[test]
-fn fitting_card_keeps_story_removed_line_and_code_without_page_marker() {
+fn json_probe_waits_for_complete_content() {
     play_sample(
         BriefNotice::Used,
         sample_story(),
         r#"
-see('Escape made a decision disappear')
-see('self.pane.hint = None;')
-see('Event::AskedInReader(kind)')
-assert(not screen():match('page %d+/%d+'), 'single page has a marker')
+vim.fn.writefile({}, 'delayed.json')
+vim.schedule(function() vim.fn.writefile({vim.json.encode({answer=42})}, 'delayed.json') end)
+local value = read_json('delayed.json', 'probe missing')
+assert(value.answer == 42, 'probe content incomplete')
+vim.fn.writefile({'{"answer":'}, 'incomplete.json')
+local ok, err = pcall(read_json, 'incomplete.json', 'incomplete probe', 30)
+assert(not ok and err:find('incomplete probe', 1, true) and err:find('undecodable', 1, true), 'incomplete reason missing')
+local missing, message = pcall(read_json, 'missing.json', 'missing probe', 30)
+assert(not missing and message:find('missing probe: missing', 1, true), 'missing reason missing')
 "#,
     )
     .unwrap();
 }
 
 #[test]
-fn very_small_window_still_shows_story_text() {
-    play_paged(
-        r#"
-vim.o.columns = 44
-vim.cmd('wincmd =')
-vim.cmd('resize 10')
-assert(vim.fn.jobresize(job, 44, 10) == 1)
-key('\t')
-see('3831ba5b')
-see('Escape made a decision disappear')
-see('A short story about this change.')
-"#,
-    )
-    .unwrap();
+fn screen_waits_for_scheduled_page_marker() {
+    play_sample(BriefNotice::Used, sample_story(), r#"
+local original = buf
+vim.cmd('enew')
+buf = vim.api.nvim_get_current_buf()
+local child = vim.fn.jobstart({'/bin/sh', '-c', [[printf '%s\n' "$1"; read -r line; printf 'page 1/2\n']], 'sh', notice}, {term=true})
+assert(child > 0, 'child did not start')
+see(notice)
+vim.schedule(function() vim.fn.chansend(child, '\r') end)
+local snapshot = settled(notice)
+assert(snapshot:find('page 1/2', 1, true), 'page marker missing\n' .. snapshot)
+buf = original
+"#).unwrap();
 }
+
+#[path = "tour/markdown.rs"]
+mod markdown;
+#[path = "tour/paging.rs"]
+mod paging;
+#[path = "tour/syntax.rs"]
+mod syntax;
