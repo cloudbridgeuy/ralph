@@ -64,6 +64,7 @@ pub struct CompletionFacts<'a> {
     pub threads: &'a [String],
     pub workers: &'a [WorkerState],
     pub tours: &'a [TourId],
+    pub tour_workers: &'a [crate::worker::WorkerId],
     pub inbox_positions: &'a [crate::inbox::Position],
 }
 
@@ -171,6 +172,7 @@ fn command_offers(
         Command::Diff => diff_offers(args, facts),
         Command::Tour => match args {
             [] => every::<Verb>(),
+            ["list"] => Offers::names(facts.tour_workers.iter().map(ToString::to_string)),
             ["open"] => Offers::names(facts.tours.iter().map(ToString::to_string)),
             ["delete"] => Offers {
                 keywords: facts.tours.iter().map(ToString::to_string).collect(),

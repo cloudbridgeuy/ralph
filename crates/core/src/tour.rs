@@ -115,6 +115,8 @@ struct Conclusion<C> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Story<C> {
+    title: saved::Title,
+    description: saved::Description,
     setup: C,
     middle: Vec<C>,
     conclusion: Conclusion<C>,
@@ -123,6 +125,9 @@ struct Story<C> {
 #[derive(Debug, Clone)]
 pub struct CheckedBundle {
     encoded: String,
+    title: saved::Title,
+    description: saved::Description,
+    files: Vec<SourceFile>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -446,6 +451,8 @@ pub fn check(raw: &str, evidence: &Evidence) -> Result<CheckedBundle, Rejection>
         risk: writer.conclusion.risk,
     };
     let story = Story {
+        title: writer.title,
+        description: writer.description,
         setup,
         middle,
         conclusion,
@@ -458,10 +465,19 @@ pub fn check(raw: &str, evidence: &Evidence) -> Result<CheckedBundle, Rejection>
     if encoded.len() > BUNDLE_LIMIT {
         return Err(reject("bundle too large"));
     }
-    Ok(CheckedBundle { encoded })
+    Ok(CheckedBundle::from_wire(encoded, wire))
 }
 
 impl CheckedBundle {
+    fn from_wire(encoded: String, wire: Wire) -> Self {
+        Self {
+            encoded,
+            title: wire.story.title,
+            description: wire.story.description,
+            files: wire.evidence.files,
+        }
+    }
+
     pub fn encode(&self) -> String {
         self.encoded.clone()
     }
@@ -473,9 +489,7 @@ impl CheckedBundle {
         let wire: Wire = serde_json::from_str(raw).map_err(|_| reject("invalid bundle"))?;
         validate_metadata(&wire.story, &wire.evidence)?;
         validate_cards(&wire.story, &wire.evidence)?;
-        Ok(Self {
-            encoded: raw.to_owned(),
-        })
+        Ok(Self::from_wire(raw.to_owned(), wire))
     }
 }
 

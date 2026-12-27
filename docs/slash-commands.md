@@ -16,7 +16,7 @@ Run and check work
   /watch     run a command, report when it ends, e.g. /watch start make -- fix
   /schedule  list or cancel scheduled tasks, e.g. /schedule cancel 3
   /diff      what a chat turn or a worker changed, e.g. /diff last 3
-  /tour      write or replay a code tour, e.g. /tour worker w1
+  /tour      write, find or replay a code tour, e.g. /tour worker w1
   /workers   list workers, one in detail, or costs, e.g. /workers costs
   /open      open a worker checkout in your editor, e.g. /open w1
   /send-it   plan a run, then let it go unattended, e.g. /send-it go
@@ -64,7 +64,7 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 | `/watch` | run a command, report when it ends | `/watch start make -- fix` |
 | `/schedule` | list or cancel scheduled tasks | `/schedule cancel 3` |
 | `/diff` | what a chat turn or a worker changed | `/diff last 3` |
-| `/tour` | write or replay a code tour | `/tour worker w1` |
+| `/tour` | write, find or replay a code tour | `/tour worker w1` |
 | `/workers` | list workers, one in detail, or costs | `/workers costs` |
 | `/open` | open a worker checkout in your editor | `/open w1` |
 | `/send-it` | plan a run, then let it go unattended | `/send-it go` |
@@ -146,7 +146,9 @@ Topics: /help <command>, keys, cells, status, images, config, spec, serve
 ### `/tour`
 
 - `/tour worker <id>`: write and play a checked code tour of the worker snapshots in Neovim 0.12 or newer inside Rex; one configured writer call may cost money, with writer, model and known usage shown in chat; missing or unsafe plan continues with a notice; tests are unknown without verified logs; queues separately until idle; refuses snapshots with an unknown base; over --connect, serve writes the tour and your machine plays it; use /diff worker <id> if unavailable
-- `/tour list`: list saved tours across projects on this machine, including in connected chat, at no charge
+- `/tour list`: show titles, descriptions and reopen commands across projects on this machine, newest first
+- `/tour list <worker>`: show one worker’s saved tours, even after it closes. Tab completes saved worker IDs
+- `/tour search <words>`: find every word in the title, description or worker ID, ignoring case and order. Lists and searches are free and stay in this terminal, even over --connect
 - `/tour open <id>`: replay a saved story and its captured code in Rex and Neovim without a worker or another writer call
 - `/tour delete <id> --yes`: permanently remove this local copy of the story and source code
 
