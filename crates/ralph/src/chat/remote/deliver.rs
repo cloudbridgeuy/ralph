@@ -6,6 +6,7 @@ use super::{
     Reattach, RemoteSession, NOT_SENT,
 };
 use crate::chat::pane::{Inbound, Panel};
+use crate::chat::tour::store::{Publication, Recording, Store, RETENTION};
 use crate::chat::tour::writer::waiting_line;
 use crate::chat::tour::{self, charged, closing_line, TourError};
 use crate::signal;
@@ -15,6 +16,7 @@ use ralph_core::chat_runs::Lands;
 use ralph_core::program_resume::Departure;
 use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
 use ralph_core::serve_remote::BlobChunk;
+use ralph_core::tour::saved::ChatOrigin;
 use ralph_core::tour::CheckedBundle;
 use ralph_core::worker::WorkerId;
 use ralph_server::chat::port::SessionPort;
@@ -184,14 +186,38 @@ pub(super) fn tour_with<P>(
     remote: &RemoteSession,
     worker: &WorkerId,
     cancel: &CancelToken,
-    ready: impl FnOnce() -> Result<P, String>,
-    play: impl FnOnce(P, &CheckedBundle, &[String]) -> Result<(), String>,
+    ready: impl FnOnce() -> Result<(P, std::path::PathBuf), String>,
+    play: impl FnOnce((P, &Publication), &CheckedBundle, &[String]) -> Result<(), String>,
 ) -> Result<Flow, Box<dyn Error>> {
     let fail = |error: TourError| {
         remote.printer.line(&closing_line(&error, worker));
         Ok(Flow::Continue)
     };
-    let (player, end) = match request_tour(remote, worker, cancel, ready) {
+    let prepare = || {
+        let (player, config) = ready()?;
+        let origin = lock(&remote.stream)
+            .meta
+            .as_ref()
+            .and_then(|meta| {
+                let thread = match remote.attached.borrow().as_ref() {
+                    Some(name) => {
+                        Some(ralph_core::chat_thread::ThreadId::parse(&name.to_string()).ok()?)
+                    }
+                    None => None,
+                };
+                Some(ChatOrigin::connected(
+                    &remote.target,
+                    meta.store_key.clone(),
+                    thread,
+                ))
+            })
+            .unwrap_or(ChatOrigin::Unavailable);
+        Ok((
+            player,
+            Recording::prepare(Store::new(&config), worker, origin)?,
+        ))
+    };
+    let ((player, recording), end) = match request_tour(remote, worker, cancel, prepare) {
         Ok(answered) => answered,
         Err(error) => return fail(error),
     };
@@ -228,19 +254,33 @@ pub(super) fn tour_with<P>(
             usage,
             notices,
         } => {
-            remote.say(Lands::Output, &usage);
-            CheckedBundle::decode(&bundle)
+            let mut reported = false;
+            let result = CheckedBundle::decode(&bundle)
                 .map_err(|error| TourError::Failed(error.to_string()))
                 .and_then(|checked| {
-                    if cancel.is_cancelled() {
-                        return Err(TourError::Cancelled);
-                    }
-                    play(player, &checked, &notices).map_err(TourError::Failed)
-                })
-                .map_or_else(
-                    |error| fail(charged(error, &harness)),
-                    |()| Ok(Flow::Continue),
-                )
+                    recording.finish(
+                        &checked,
+                        &notices,
+                        |status| {
+                            remote.printer.line(&status.message());
+                            remote.say(Lands::Output, &usage);
+                            reported = true;
+                        },
+                        |status| {
+                            if cancel.is_cancelled() {
+                                return Err(TourError::Cancelled);
+                            }
+                            play((player, status), &checked, &notices).map_err(TourError::Failed)
+                        },
+                    )
+                });
+            if !reported {
+                remote.say(Lands::Output, &usage);
+            }
+            result.map_or_else(
+                |error| fail(charged(error, &harness)),
+                |()| Ok(Flow::Continue),
+            )
         }
     }
 }
@@ -273,5 +313,15 @@ pub(super) fn run_tour(remote: &RemoteSession, worker: &WorkerId) -> Result<Flow
     let cancel = CancelToken::default();
     let _armed = signal::arm(&cancel);
     let _pane = PaneStop::offer(remote.typing.link.as_ref(), &cancel);
-    tour_with(remote, worker, &cancel, tour::ready, tour::Ready::play)
+    tour_with(
+        remote,
+        worker,
+        &cancel,
+        || {
+            let player = tour::ready()?;
+            remote.printer.line(&RETENTION);
+            Ok((player, ralph_server::config::config_dir()))
+        },
+        |(player, status), checked, notices| player.play(checked, notices, status),
+    )
 }

@@ -123,6 +123,7 @@ impl Player {
         self,
         bundle: &ralph_core::tour::CheckedBundle,
         notices: &[String],
+        status: &super::store::Publication,
     ) -> Result<(), String> {
         if super::super::rex::location()? != self.location {
             return Err("Rex location changed".into());
@@ -154,6 +155,7 @@ pipe:connect('./s', function(err)
       pipe:read_stop()
       local ok, transport = pcall(vim.json.decode, table.concat(chunks))
       if not ok then done = true; return end
+      _G.tour_unsaved = transport.unsaved
       _G.tour_bundle = transport.bundle
       _G.tour_bundle.notices = transport.notices
       pipe:write('OK', function(err) if err then _G.tour_bundle = nil end; pipe:close(); done = true end)
@@ -181,9 +183,10 @@ vim.api.nvim_create_autocmd('VimLeavePre', { once = true, callback = function() 
         let deadline = Instant::now() + Duration::from_secs(10);
         super::super::rex::open(&focused_float_argv(&self.location, "Tour", &argv, cwd))?;
         let encoded = format!(
-            "{{\"bundle\":{},\"notices\":{}}}",
+            "{{\"bundle\":{},\"notices\":{},\"unsaved\":{}}}",
             bundle.encode(),
-            serde_json::to_string(notices).map_err(|e| e.to_string())?
+            serde_json::to_string(notices).map_err(|e| e.to_string())?,
+            !matches!(status, super::store::Publication::Saved(_))
         );
         let mut transfer = Transfer::new(&path, encoded.as_bytes(), deadline)?;
         let result = handoff(&listener, &mut transfer, deadline);

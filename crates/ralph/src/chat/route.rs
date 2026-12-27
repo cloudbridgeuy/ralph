@@ -313,11 +313,25 @@ fn run_shown(route: Route, ctx: &LocalRoute, out: &mut dyn Write) -> io::Result<
         | Route::HistoryRefused { .. }
         | Route::Workers(_)
         | Route::Direct(_)) => run_read(read, &ctx.shared(), out)?,
-        Route::Tour(Some(worker)) => {
+        Route::Tour(ralph_core::tour::command::TourCommand::Worker(worker)) => {
             let cwd = std::env::current_dir()?;
-            crate::chat::tour::run(ctx.store, &cwd, &worker, out)?;
+            let origin = thread::config_root(ctx.store)
+                .canonicalize()
+                .map(|path| ralph_core::tour::saved::ChatOrigin::local(&path, ctx.thread))
+                .unwrap_or(ralph_core::tour::saved::ChatOrigin::Unavailable);
+            crate::chat::tour::run(ctx.store, &cwd, &worker, out, origin)?;
         }
-        Route::Tour(None) => writeln!(out, "Usage: /tour worker <id>")?,
+        Route::Tour(command) => {
+            let output = super::tour::manage(
+                &command,
+                &ralph_server::config::config_dir(),
+                super::prompt::screen_columns(),
+                super::tour::replay,
+            );
+            if !output.is_empty() {
+                writeln!(out, "{output}")?;
+            }
+        }
         Route::Diff(DiffArgs::Target(target)) => diff::run(
             &DiffContext {
                 changes: ctx.changes,

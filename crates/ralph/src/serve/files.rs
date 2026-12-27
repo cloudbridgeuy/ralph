@@ -10,7 +10,7 @@ use ralph_server::chat::serve_proto::{AttachmentMsg, ServerMsg};
 use ralph_server::disk_files::resolve as resolve_tilde;
 use ralph_server::paths::absolute_from;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub(super) fn run_view(
@@ -260,7 +260,7 @@ fn commit_upload(state: UploadState) -> ServerMsg {
         };
     }
     let dest = dir.join(file_name(&image));
-    if let Err(error) = write_atomic(&dir, &dest, &raw) {
+    if let Err(error) = crate::atomic_file::write_atomic(&dir, &dest, &raw) {
         return ServerMsg::Error {
             message: format!("could not save attachment: {error}"),
         };
@@ -269,12 +269,4 @@ fn commit_upload(state: UploadState) -> ServerMsg {
         Ok(path) => ServerMsg::Attachment { path },
         Err(message) => ServerMsg::Error { message },
     }
-}
-
-fn write_atomic(dir: &Path, dest: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
-    temp.persist(dest).map_err(|err| err.error)?;
-    Ok(())
 }

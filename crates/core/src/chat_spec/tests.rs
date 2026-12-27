@@ -60,6 +60,7 @@ fn complete(line: &str, current: Option<&str>) -> Option<Vec<String>> {
         current: current.as_ref(),
         threads: &threads,
         workers: &workers,
+        tours: &[],
         inbox_positions: &crate::inbox::inbox_positions(2),
     };
     let found = spec_completions(line, line.len(), &facts);
@@ -487,8 +488,17 @@ fn tour_command_completes_from_prefix() {
 }
 
 #[test]
-fn tour_completes_worker_subcommand() {
-    assert_eq!(complete("/tour ", None), words(&["worker"]));
+fn tab_offers_all_tour_verbs() {
+    assert_eq!(
+        complete("/tour ", None),
+        words(&["delete", "list", "open", "worker"])
+    );
+    for word in ["delete", "list", "open", "worker"] {
+        assert_eq!(
+            complete(&format!("/tour {}", &word[..1]), None),
+            words(&[word])
+        );
+    }
 }
 
 #[test]

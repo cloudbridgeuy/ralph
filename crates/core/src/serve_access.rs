@@ -123,6 +123,19 @@ impl RemoteHost {
     }
 }
 
+impl serde::Serialize for RemoteHost {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for RemoteHost {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let host = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Self::parse(&host).map_err(serde::de::Error::custom)
+    }
+}
+
 impl fmt::Display for RemoteHost {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

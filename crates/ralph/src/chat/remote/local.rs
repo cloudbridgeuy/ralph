@@ -466,10 +466,8 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
         Route::Rerender(n) => run_rerender(remote, n),
         Route::View(args) => run_view(remote, args),
         Route::Diff(DiffArgs::Target(target)) => run_diff(remote, target),
-        Route::Tour(Some(worker)) => run_tour(remote, &worker),
-        Route::Tour(None) => {
-            remote.printer.line(&"Usage: /tour worker <id>");
-            Ok(Flow::Continue)
+        Route::Tour(ralph_core::tour::command::TourCommand::Worker(worker)) => {
+            run_tour(remote, &worker)
         }
         Route::Diff(DiffArgs::Usage(usage)) => {
             remote.printer.line(&usage);
@@ -485,6 +483,7 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
 
 #[cfg(test)]
 mod tests {
+    mod saved;
     mod tour_sign;
 
     use super::super::deliver::tour_with;
@@ -664,6 +663,7 @@ mod tests {
     }
 
     struct Toured {
+        config: tempfile::TempDir,
         output: String,
         sent: Vec<ClientMsg>,
         played: Vec<(String, Vec<String>)>,
@@ -686,6 +686,7 @@ mod tests {
         if ctrl_c == CtrlC::BeforeReply {
             cancel.cancel();
         }
+        let config = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
         let mut played = Vec::new();
         let mut early = server.try_clone().unwrap();
         let flow = tour_with(
@@ -701,9 +702,9 @@ mod tests {
                     "the request was sent before the client checks"
                 );
                 early.set_nonblocking(false).unwrap();
-                ready
+                ready.map(|()| ((), config.path().to_owned()))
             },
-            |(), checked, notices| {
+            |_, checked, notices| {
                 played.push((checked.encode(), notices.to_vec()));
                 Ok(())
             },
@@ -722,6 +723,7 @@ mod tests {
             .collect();
         let output = captured.lock().unwrap().clone();
         Toured {
+            config,
             output,
             sent,
             played,
@@ -944,7 +946,7 @@ vim.cmd('qa!')
         assert_eq!(handle(&session, "/tour").unwrap(), Flow::Continue);
         assert_eq!(
             captured.lock().unwrap().as_str(),
-            "Usage: /tour worker <id>\n"
+            format!("{}\n", ralph_core::tour::command::USAGE)
         );
     }
 }

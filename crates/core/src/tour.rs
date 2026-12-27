@@ -1,3 +1,5 @@
+pub mod command;
+pub mod saved;
 use serde::{Deserialize, Serialize};
 use similar::{DiffTag, TextDiff};
 use std::collections::HashSet;

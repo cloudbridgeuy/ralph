@@ -9,6 +9,7 @@ use crate::chat::prompt::screen_columns;
 use crate::chat::queue::Queue;
 use crate::chat::schedule::Keyboard;
 use crate::chat::term_loop::run_turn;
+use crate::chat::tour;
 use crate::signal;
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_help::Command;
@@ -21,6 +22,7 @@ use ralph_core::chat_thread::{resolve, Accepts, AutoMode, ThreadRef};
 use ralph_core::chat_thread_auto::settle_ask;
 use ralph_core::chat_thread_cmd::{drop_question, ThreadOp};
 use ralph_core::serve_close::Consent;
+use ralph_core::tour::command::TourCommand;
 use ralph_server::chat::ask::Ask;
 use ralph_server::chat::port::TurnCall;
 use ralph_server::chat::serve_proto::{ClientMsg, ServerMsg, ThreadCmd};
@@ -119,9 +121,38 @@ fn handle_line(
     line: &str,
     ask: &mut dyn Ask,
 ) -> Result<Flow, Box<dyn Error>> {
+    handle_in(
+        remote,
+        line,
+        ask,
+        &ralph_server::config::config_dir(),
+        tour::replay,
+    )
+}
+
+pub(super) fn handle_in(
+    remote: &RemoteSession,
+    line: &str,
+    ask: &mut dyn Ask,
+    config: &std::path::Path,
+    play: impl FnOnce(
+        &ralph_core::tour::CheckedBundle,
+        &[String],
+        ralph_core::tour::saved::TourId,
+    ) -> Result<(), String>,
+) -> Result<Flow, Box<dyn Error>> {
     let meta = lock(&remote.stream).meta.clone();
     let skills = meta.map(|meta| meta.skills).unwrap_or_default();
     let route = route_input(line, 0, &EmptySubmit::default(), &BTreeSet::new()).allowing(&skills);
+    if let Route::Tour(command) = &route {
+        if !matches!(command, TourCommand::Worker(_)) {
+            let output = tour::manage(command, config, screen_columns(), play);
+            if !output.is_empty() {
+                remote.printer.line(&output);
+            }
+            return Ok(Flow::Continue);
+        }
+    }
     if let Route::Open(parsed) = &route {
         match parsed {
             Ok(id) => remote.printer.line(&format_args!(

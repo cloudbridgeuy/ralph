@@ -27,12 +27,13 @@ fn pane_log(frames: &[ServerMsg], ready: Result<(), String>) -> Vec<String> {
         server.write_all(encode_frame(1, frame).as_bytes()).unwrap();
     }
     server.shutdown(Shutdown::Write).unwrap();
+    let config = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
     let flow = tour_with(
         &session,
         &WorkerId::parse("w1").unwrap(),
         &CancelToken::default(),
-        || ready,
-        |(), _, _| {
+        || ready.map(|()| ((), config.path().to_owned())),
+        |_, _, _| {
             to.send(Inbound::Event(Event::Kept(PLAYED.into())))
                 .map_err(|error| error.to_string())
         },
