@@ -39,14 +39,26 @@ pub fn mode(status: &Status) -> Mode {
     }
 }
 
-pub fn busy(mut segments: Vec<Segment>, seconds: u64) -> Vec<Segment> {
+fn timed(mut segments: Vec<Segment>, mode: Mode, label: String) -> Vec<Segment> {
     for segment in &mut segments {
         if matches!(segment.kind, Kind::Mode(_)) {
-            segment.kind = Kind::Mode(Mode::Work);
-            segment.variants = vec![format!("{} {seconds}s", Mode::Work.label())];
+            segment.kind = Kind::Mode(mode);
+            segment.variants = vec![format!("{} {label}", mode.label())];
         }
     }
     segments
+}
+
+pub fn busy(segments: Vec<Segment>, seconds: u64) -> Vec<Segment> {
+    timed(segments, Mode::Work, format!("{seconds}s"))
+}
+
+pub fn holding(segments: Vec<Segment>, seconds: u64) -> Vec<Segment> {
+    timed(
+        segments,
+        Mode::Hold,
+        crate::chat_hold_progress::elapsed_label(seconds),
+    )
 }
 
 #[cfg(test)]

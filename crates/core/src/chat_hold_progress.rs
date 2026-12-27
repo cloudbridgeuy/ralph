@@ -42,7 +42,7 @@ impl From<StatusLine> for HeldStatus {
     }
 }
 
-fn elapsed_label(secs: u64) -> String {
+pub fn elapsed_label(secs: u64) -> String {
     match secs {
         0..=59 => format!("{secs}s"),
         60..=3599 => format!("{}m", secs / 60),

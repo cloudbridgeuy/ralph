@@ -2,11 +2,9 @@ use crate::chat::mute::Alerts;
 use crate::frame::strip_ansi;
 use crate::status_theme::StatusColors;
 use ralph_core::chat_status::Status;
-use ralph_core::status_mode::busy;
+use ralph_core::status_mode::{busy, holding};
 use ralph_core::status_queue::QueueCell;
-use ralph_core::status_segments::{
-    bar as segments_bar, compose, layout, segments, Context, Separator, Span,
-};
+use ralph_core::status_segments::{compose, layout, segments, Context, Separator, Span};
 use ralph_server::chat::serve_proto::Bar;
 use termimad::crossterm::style::Color;
 
@@ -20,6 +18,7 @@ pub(in crate::chat) struct StatusLine {
 pub(super) enum Running {
     Turn { queued: usize },
     Busy { seconds: u64 },
+    Hold { seconds: u64 },
 }
 
 impl StatusLine {
@@ -29,7 +28,7 @@ impl StatusLine {
         running: Option<Running>,
         columns: u16,
     ) -> Vec<Span> {
-        if bar.is_none() && !matches!(running, Some(Running::Busy { .. })) {
+        if bar.is_none() && !matches!(running, Some(Running::Busy { .. } | Running::Hold { .. })) {
             return Vec::new();
         }
         let columns = usize::from(columns);
@@ -40,22 +39,21 @@ impl StatusLine {
                 .unwrap_or_default()
         };
         let mut status = bar.cloned().map(Status::from).unwrap_or_default();
-        match running {
-            Some(Running::Turn { queued }) => {
-                status.queue = Some(QueueCell {
-                    running: true,
-                    count: queued,
-                    held: false,
-                });
-            }
-            Some(Running::Busy { seconds }) => {
-                let all = busy(segments(&status, &context), seconds);
-                let placed = layout(&all, columns, self.separator);
-                return compose(&all, &placed, columns, self.separator);
-            }
-            None => {}
+        if let Some(Running::Turn { queued }) = running {
+            status.queue = Some(QueueCell {
+                running: true,
+                count: queued,
+                held: false,
+            });
         }
-        segments_bar(&status, &context, columns, self.separator)
+        let all = segments(&status, &context);
+        let all = match running {
+            Some(Running::Hold { seconds }) => holding(all, seconds),
+            Some(Running::Busy { seconds }) => busy(all, seconds),
+            Some(Running::Turn { .. }) | None => all,
+        };
+        let placed = layout(&all, columns, self.separator);
+        compose(&all, &placed, columns, self.separator)
     }
 }
 
@@ -91,6 +89,7 @@ mod tests {
     use super::*;
     use ralph_core::chat_process::{Cache, Ctx, ProcessCell, SessionCost};
     use ralph_core::inbox_alert::AlertConfig;
+    use ralph_core::status_segments::bar as segments_bar;
     use unicode_width::UnicodeWidthStr;
 
     fn width(spans: &[Span]) -> usize {
@@ -146,6 +145,47 @@ mod tests {
             assert_eq!(shown, local, "{columns}");
         }
         assert_eq!(pane.line(None, None, 44), Vec::new());
+    }
+
+    #[test]
+    fn active_hold_status_line_beats_work_and_inbox_at_all_widths() {
+        use ralph_core::chat_status::WatchState;
+        use ralph_core::status_segments::Shade;
+
+        let pane = status_line();
+        let statuses = [
+            Status {
+                unread: 2,
+                ..Status::default()
+            },
+            Status {
+                watches: vec![WatchState {
+                    id: "watch:w1".into(),
+                    left: None,
+                }],
+                ..Status::default()
+            },
+        ];
+        for status in statuses {
+            let bar = Bar::from(&status);
+            for columns in [44, 80, 120] {
+                for (seconds, expected) in
+                    [(45, "HOLD 45s"), (540, "HOLD 9m"), (3900, "HOLD 1h05m")]
+                {
+                    let shown = pane.line(Some(&bar), Some(Running::Hold { seconds }), columns);
+                    assert_eq!(width(&shown), usize::from(columns));
+                    assert!(
+                        shown.iter().any(|span| span.text.trim() == expected
+                            && span.fg == Shade::ModeHoldFg
+                            && span.bg == Shade::ModeHoldBg),
+                        "{columns} {expected}: {shown:?}"
+                    );
+                    assert!(!shown
+                        .iter()
+                        .any(|span| span.text.contains("site-additions")));
+                }
+            }
+        }
     }
 
     fn unboxed(rows: &[&str]) -> Vec<String> {
