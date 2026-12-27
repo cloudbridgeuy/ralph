@@ -36,6 +36,17 @@ pub fn missing_config_dir(
 }
 
 pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
+    let (mut report, config) = check_layer(content, path)?;
+    if let Err(error) = config.check_tour() {
+        report.errors.push(error.to_string());
+    }
+    Ok(report)
+}
+
+pub(super) fn check_layer(
+    content: &str,
+    path: &str,
+) -> Result<(CheckReport, AppConfig), ConfigError> {
     let (config, unknown) = AppConfig::parse_reporting_unknown(content, path)?;
     let chat = &config.chat;
     let (retired, unknown): (Vec<String>, Vec<String>) = unknown
@@ -82,7 +93,7 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
         .chain(config.agy.selection_errors())
         .chain(hard_errors(&config))
         .collect();
-    Ok(CheckReport {
+    let report = CheckReport {
         errors,
         notes: retired
             .iter()
@@ -95,7 +106,8 @@ pub fn check(content: &str, path: &str) -> Result<CheckReport, ConfigError> {
             )
             .chain(memory_pass_notes(&config))
             .collect(),
-    })
+    };
+    Ok((report, config))
 }
 
 #[cfg(test)]
@@ -127,6 +139,59 @@ mod tests {
 
     fn errors(content: &str) -> Vec<String> {
         check(content, "config.toml").unwrap().errors
+    }
+
+    #[test]
+    fn config_check_reports_the_same_errors_as_tour() {
+        let cases = [
+            "harness = 'codxe'",
+            "harness = 'opencode'",
+            "provider = 'google'",
+            "effort = 'low'",
+            "harness = 1",
+            "model = false",
+            "provider = []",
+            "effort = 2",
+            "model = '--option'",
+            "harness = 'fx'\nmodel = 'two words'",
+            "harness = 'fx'\nprovider = '--option'",
+            "harness = 'fx'\neffort = 'two words'",
+        ];
+        let configs = cases.map(|setting| format!("[chat]\nharness = 'claude'\n[tour]\n{setting}"));
+        let expected = configs.each_ref().map(|text| {
+            let (config, _) = AppConfig::parse_reporting_unknown(text, "config.toml").unwrap();
+            vec![config.tour_selection().err().unwrap().to_string()]
+        });
+        assert_eq!(configs.each_ref().map(|text| errors(text)), expected);
+    }
+
+    #[test]
+    fn config_check_uses_the_chat_harness_for_tour_effort() {
+        assert_eq!(
+            errors("[chat]\nharness = 'fx'\n[tour]\neffort = 'two words'"),
+            ["tour.effort must not contain whitespace"]
+        );
+    }
+
+    #[test]
+    fn guard_config_check_skips_tour_without_settings() {
+        for section in ["", "[tour]"] {
+            let text =
+                format!("[chat]\nharness = 'claude'\n[claude]\nmodel = '--option'\n{section}");
+            let (config, _) = AppConfig::parse_reporting_unknown(&text, "config.toml").unwrap();
+            assert!(config
+                .tour_selection()
+                .is_err_and(|error| error.to_string().starts_with("tour.model ")));
+            assert!(errors(&text).iter().all(|error| !error.contains("tour.")));
+        }
+    }
+
+    #[test]
+    fn guard_tour_unknown_keys_do_not_trigger_inherited_model_errors() {
+        assert_eq!(
+            errors("[claude]\nmodel = '--option'\n[tour]\nunknown = 1"),
+            ["unknown key: tour.unknown"]
+        );
     }
 
     #[test]

@@ -45,7 +45,9 @@ impl Writer {
 
     pub(crate) fn from_config(config: &AppConfig, worker: &WorkerId) -> Result<Self, String> {
         let diff = |message| format!("{message}. Use /diff worker {worker} or set tour.harness.");
-        let selection = config.tour_selection().map_err(diff)?;
+        let selection = config
+            .tour_selection()
+            .map_err(|error| diff(error.to_string()))?;
         let command = text::prepare_tour_text_pass(&selection, config.claude.config_dir.as_deref())
             .map_err(diff)?;
         Ok(Self {
@@ -392,7 +394,12 @@ mod tests {
             assert!(config.tour_selection().is_err(), "{raw}");
         }
         let config = tour_config("[tour]\nharness = 'codex'\nprovider = 'google'");
-        assert!(config.tour_selection().err().unwrap().contains("fx"));
+        assert!(config
+            .tour_selection()
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("fx"));
     }
 
     #[test]

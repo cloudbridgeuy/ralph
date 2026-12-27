@@ -625,7 +625,7 @@ If none is set for `claude`, `agy` or `codex`, ralph passes no model and the har
 
 `provider` or `effort` with a harness other than `fx` is an error. The `claude` writer is refused when `[claude] config_dir` is set; pick another harness here.
 
-ralph reads this section at each `/tour`, from the global and the store config, so an edit needs no restart. A bad value stops that `/tour` with a message and the chat goes on. `ralph config check` reports an unknown key here, but not a bad value. Over `ralph chat --connect`, serve reads its own config, so the `[tour]` section on your machine has no effect.
+ralph reads this section at each `/tour`, from the global and the store config, so an edit needs no restart. A bad value stops that `/tour` with a message and the chat goes on. `ralph config check` reports unknown keys and bad values here. With `--store`, it checks tour values only after merging the global and store settings. Over `ralph chat --connect`, serve reads its own config, so the `[tour]` section on your machine has no effect.
 
 ```toml
 [tour]

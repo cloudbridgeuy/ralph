@@ -1,3 +1,4 @@
+use super::check::check_layer;
 use super::view::{env_settings, merged_rows};
 use super::{hard_errors, missing_config_dir};
 use crate::chat::mute::{configured_alerts, read_mute};
@@ -35,20 +36,25 @@ fn prompt_file_errors(path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn check_file(path: &Path, required: bool, prefixed: bool) -> CommandResult<Vec<String>> {
+enum FileRole {
+    Standalone,
+    Layer,
+}
+
+fn check_file(path: &Path, required: bool, role: FileRole) -> CommandResult<Vec<String>> {
     let label = path.display().to_string();
     if !path.exists() && !required {
         println!("no config at {label}; defaults apply");
         return Ok(Vec::new());
     }
     let content = std::fs::read_to_string(path).map_err(|e| format!("cannot read {label}: {e}"))?;
-    let report = super::check(&content, &label)?;
-    let line = |text: &str| {
-        if prefixed {
-            format!("{label}: {text}")
-        } else {
-            text.to_string()
-        }
+    let report = match role {
+        FileRole::Standalone => super::check(&content, &label)?,
+        FileRole::Layer => check_layer(&content, &label)?.0,
+    };
+    let line = |text: &str| match role {
+        FileRole::Standalone => text.to_string(),
+        FileRole::Layer => format!("{label}: {text}"),
     };
     let errors = [report.errors, prompt_file_errors(path)].concat();
     let config_dir_note = layer_config(path)
@@ -69,7 +75,7 @@ pub fn run_check(path: Option<PathBuf>, store: Option<PathBuf>) -> CommandResult
     let required = path.is_some();
     let global = path.unwrap_or_else(config_path);
     let Some(store) = store else {
-        let errors = check_file(&global, required, false)?;
+        let errors = check_file(&global, required, FileRole::Standalone)?;
         return match errors.len() {
             0 => Ok(()),
             n => Err(format!("{n} problem(s) in {}", global.display()).into()),
@@ -77,8 +83,8 @@ pub fn run_check(path: Option<PathBuf>, store: Option<PathBuf>) -> CommandResult
     };
     let store_file = store.join("config.toml");
     let results = [
-        check_file(&global, required, true),
-        check_file(&store_file, false, true),
+        check_file(&global, required, FileRole::Layer),
+        check_file(&store_file, false, FileRole::Layer),
     ];
     let mut problems = 0;
     let mut seen = Vec::new();
@@ -103,6 +109,10 @@ pub fn run_check(path: Option<PathBuf>, store: Option<PathBuf>) -> CommandResult
                     .into_iter()
                     .filter(|e| !seen.contains(e))
                 {
+                    eprintln!("merged config: {error}");
+                    problems += 1;
+                }
+                if let Err(error) = config.check_tour() {
                     eprintln!("merged config: {error}");
                     problems += 1;
                 }
@@ -164,6 +174,73 @@ pub fn run_show(store: Option<PathBuf>) -> CommandResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_with_store(global: &str, store: &str) -> CommandResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("global.toml");
+        std::fs::write(&path, global)?;
+        std::fs::write(dir.path().join("config.toml"), store)?;
+        run_check(Some(path), Some(dir.path().to_owned()))
+    }
+
+    #[test]
+    fn guard_tour_loading_display_and_redaction_keep_wrong_types() -> CommandResult<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("global.toml");
+        std::fs::write(&path, "[tour]\nharness = 1\nmodel = '/private/model'")?;
+        let config = AppConfig::load_layers(&path, None)?;
+        let error = config.tour_selection().err().unwrap();
+        assert_eq!(error.to_string(), "tour.harness must be a string");
+        let effective = Table::try_from(&config)?;
+        let global = read_layer(&path)?;
+        assert_eq!(effective["tour"], global["tour"]);
+        let rows = leaf_sources(&effective, &global, &Table::new());
+        let shown = merged_rows(&rows, &[]);
+        assert!(shown.iter().any(|row| row == "tour.harness = 1  [global]"));
+        let rows = ralph_server::config::config_rows(&path, dir.path(), |_| None)?;
+        let tour = |key: &str| {
+            rows.iter()
+                .find(|row| row.section == "tour" && row.key == key)
+                .unwrap()
+        };
+        assert!(!tour("harness").redacted);
+        assert_eq!(tour("harness").value, 1);
+        assert!(tour("model").redacted);
+        assert_eq!(tour("model").value, "[redacted]");
+        Ok(())
+    }
+
+    #[test]
+    fn guard_tour_defaults_serialize_as_an_empty_table() {
+        let config = AppConfig::new();
+        let effective = Table::try_from(&config).unwrap();
+        assert!(effective["tour"].as_table().unwrap().is_empty());
+        assert_eq!(
+            serde_json::to_value(&config.tour).unwrap(),
+            serde_json::json!({"harness": null, "model": null, "provider": null, "effort": null})
+        );
+    }
+
+    #[test]
+    fn guard_config_check_accepts_split_tour_settings() {
+        let provider = "[tour]\nprovider = 'google'";
+        let harness = "[tour]\nharness = 'fx'";
+        check_with_store(provider, harness).unwrap();
+        check_with_store(harness, provider).unwrap();
+        check_with_store("[tour]\nharness = 'codxe'", harness).unwrap();
+    }
+
+    #[test]
+    fn config_check_counts_a_merged_tour_error_once() {
+        let typo = "[tour]\nharness = 'codxe'";
+        for (global, store) in [
+            (typo, typo),
+            ("[chat]\nharness = 'claude'", "[tour]\nprovider = 'google'"),
+        ] {
+            let error = check_with_store(global, store).unwrap_err();
+            assert_eq!(error.to_string(), "1 problem(s)");
+        }
+    }
 
     #[test]
     fn prompt_file_errors_name_missing_files_relative_to_the_config() {
