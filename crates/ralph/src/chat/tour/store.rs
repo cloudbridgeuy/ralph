@@ -5,7 +5,7 @@ use ralph_core::tour::CheckedBundle;
 use ralph_core::worker::WorkerId;
 use ralph_server::private_file::check_path;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -105,6 +105,8 @@ pub(crate) struct Store {
     root: PathBuf,
     #[cfg(test)]
     checkpoint: Checkpoint,
+    #[cfg(test)]
+    candidate: Option<TourId>,
 }
 
 impl Store {
@@ -113,6 +115,8 @@ impl Store {
             root: config.join("tours"),
             #[cfg(test)]
             checkpoint: Box::new(|_| Ok(())),
+            #[cfg(test)]
+            candidate: None,
         }
     }
 
@@ -240,10 +244,14 @@ impl Recording {
         let store = self.store;
         let _lock = store.locked()?;
         let root = directory(&store.root)?;
+        #[cfg(test)]
+        let mut candidate = store.candidate;
         let id = loop {
             let mut bytes = [0; 16];
             getrandom::fill(&mut bytes).map_err(io::Error::other)?;
             let id = TourId(bytes);
+            #[cfg(test)]
+            let id = candidate.take().unwrap_or(id);
             match fs::symlink_metadata(store.root.join(id.to_string())) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => break id,
                 Err(e) => return Err(e),
@@ -279,6 +287,158 @@ impl Recording {
         }
         store.step("published")?;
         Ok(Publication::Saved(id))
+    }
+}
+
+fn damaged() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "Damaged saved tour")
+}
+
+fn read(dir: &File, name: &str, limit: usize) -> io::Result<Vec<u8>> {
+    let file = source::open_child(dir, name, false)?;
+    private(&file)?;
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(damaged());
+    }
+    Ok(bytes)
+}
+
+fn metadata(dir: &File, id: TourId) -> io::Result<Metadata> {
+    let bytes = read(dir, "meta.json", META_LIMIT)?;
+    let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+    if raw.get("version").is_some_and(|v| v != "1") {
+        return Err(io::Error::other(
+            "Unknown saved tour version. Upgrade ralph to read it",
+        ));
+    }
+    let meta: Metadata = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+    if !meta.valid_for(id) {
+        return Err(damaged());
+    }
+    Ok(meta)
+}
+
+fn inspect(path: &Path, id: TourId) -> io::Result<(File, Metadata, u64)> {
+    let dir = directory(path)?;
+    let meta = metadata(&dir, id)?;
+    let mut size = 0;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|s| FILES.contains(&s))
+        {
+            return Err(unsafe_path());
+        }
+    }
+    for name in FILES {
+        let file = source::open_child(&dir, name, false)?;
+        private(&file)?;
+        let len = file.metadata()?.len();
+        if len > DATA_LIMIT as u64 {
+            return Err(damaged());
+        }
+        size += len;
+    }
+    Ok((dir, meta, size))
+}
+
+impl Store {
+    fn entries(&self) -> io::Result<Vec<TourId>> {
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            if let Some(id) = entry?
+                .file_name()
+                .to_str()
+                .and_then(|s| TourId::parse(s).ok())
+            {
+                ids.push(id)
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    pub(crate) fn ids(&self) -> io::Result<Vec<TourId>> {
+        let _lock = self.locked()?;
+        self.entries()
+    }
+
+    pub(super) fn list(&self, width: usize) -> io::Result<String> {
+        let _lock = self.locked()?;
+        let mut rows = Vec::new();
+        for id in self.entries()? {
+            let path = self.root.join(id.to_string());
+            rows.push(match inspect(&path, id) {
+                Ok((_, meta, bytes)) => (Some(meta.created), id, meta.row(bytes, width)),
+                Err(e) => (None, id, format!("{id}\n  {e} · {}", path.display())),
+            });
+        }
+        rows.sort_by_key(|(date, id, _)| (std::cmp::Reverse(*date), *id));
+        if rows.is_empty() {
+            return Ok("No saved tours on this machine".into());
+        }
+        Ok(rows
+            .into_iter()
+            .map(|(_, _, row)| row)
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    pub(super) fn open(&self, id: TourId) -> io::Result<(CheckedBundle, Vec<String>)> {
+        let (meta, bundle, notices) = {
+            let _lock = self.locked()?;
+            self.step("open")?;
+            let (dir, meta, _) = inspect(&self.root.join(id.to_string()), id)?;
+            (
+                meta,
+                read(&dir, "bundle.json", DATA_LIMIT)?,
+                read(&dir, "notices.json", DATA_LIMIT)?,
+            )
+        };
+        if meta.digest != digest(&bundle, &notices) {
+            return Err(damaged());
+        }
+        let bundle = CheckedBundle::decode(std::str::from_utf8(&bundle).map_err(|_| damaged())?)
+            .map_err(|_| damaged())?;
+        let notices: Vec<String> = serde_json::from_slice(&notices).map_err(|_| damaged())?;
+        if title(&bundle, &notices).map_err(|_| damaged())? != meta.title {
+            return Err(damaged());
+        }
+        Ok((bundle, notices))
+    }
+
+    pub(super) fn delete(&self, id: TourId) -> io::Result<()> {
+        let _lock = self.locked()?;
+        self.step("delete")?;
+        let root = directory(&self.root)?;
+        let path = self.root.join(id.to_string());
+        let dir = directory(&path)?;
+        metadata(&dir, id)?;
+        let items = children(&path)?;
+        if items.iter().any(|p| {
+            !p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| FILES.contains(&s))
+        }) {
+            return Err(unsafe_path());
+        }
+        let removed = self.root.join(format!(".delete-{id}"));
+        fs::rename(path, &removed)?;
+        self.step("renamed")?;
+        root.sync_all()?;
+        self.step("delete-sync")?;
+        for file in children(&removed)? {
+            fs::remove_file(file)?;
+            self.step("unlinked")?;
+        }
+        fs::remove_dir(&removed)?;
+        self.step("removed")?;
+        root.sync_all()?;
+        self.step("clean")
     }
 }
 

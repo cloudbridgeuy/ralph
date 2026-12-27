@@ -47,7 +47,7 @@ the plan if there is one, saved test logs and the worker's snapshots. The full f
 You need ralph chat open in Rex, and Neovim 0.12 or newer as `nvim` on your `PATH`. ralph
 checks both before it calls a model.
 
-A tour makes one writer call, which may cost money. The chat shows the harness and model
+A new tour makes one writer call, which may cost money. The chat shows the harness and model
 before the call, then the tokens and price after it. A value ralph does not know reads
 `tokens unknown` or `no price`. To pick the writer, see
 [Configuration: `[tour]`](../configuration.md#tour---tour-writer).
@@ -71,11 +71,31 @@ Ctrl-C while the tour is being written cancels it. A charge may still apply. In 
 pane, if you have typed text, the first Ctrl-C only clears the text; press it again to
 cancel.
 
-Over `ralph chat --connect`, serve gathers the changes, and writes and pays for the tour.
-Your machine plays it, so Rex and Neovim must be on your machine. If the connection drops,
-the tour is lost, a charge may apply, and ralph does not send it again.
+The machine playing a completed tour saves it before Neovim opens. Use Tab to
+complete commands and IDs. These commands cost nothing, even after you close
+the worker or remove its branch, checkout or snapshots.
 
-`/tour` refuses:
+| Command | What it does |
+| --- | --- |
+| `/tour list` | Show this machine’s saved tours across all projects, newest first. |
+| `/tour open <id>` | Play the checked story and code as captured. |
+| `/tour delete <id> --yes` | Permanently remove that local copy. |
+
+List and delete work outside Rex. Each tour stores a plaintext copy of the story,
+source files and notices in the private `tours/<id>/` directory under the client’s
+ralph configuration directory. Files remain until deletion. Other programs running
+as you and backups can read them. The source filter can miss secrets.
+
+Over `ralph chat --connect`, serve gathers the changes and pays for the writer.
+The client saves and plays the result. If the connection drops before the complete
+reply arrives, the tour is lost and a charge may apply. ralph never requests it
+again automatically. A late cancellation can leave a saved copy without opening it.
+
+If Neovim fails after saving, use the printed reopen command. If the disk write
+fails, the read-only player warns that quitting may lose the only copy. An uncertain
+save may appear in `/tour list`. Upgrade ralph to open files from newer versions.
+
+`/tour worker` refuses:
 
 - a worker with no ticket, or a ticket whose title or body it cannot read;
 - a worker with no snapshots, or with snapshots whose base is unknown;

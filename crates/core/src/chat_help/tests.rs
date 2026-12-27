@@ -664,7 +664,7 @@ fn keywords(command: Command) -> Vec<&'static str> {
         Command::Watch => [listed::<WatchSub>(), listed::<WatchFlag>()].concat(),
         Command::Schedule => listed::<ScheduleSub>(),
         Command::Diff => listed::<DiffWord>(),
-        Command::Tour => vec!["worker"],
+        Command::Tour => listed::<crate::tour::command::Verb>(),
         Command::Workers => [listed::<WorkersSub>(), listed::<View>(), listed::<Window>()].concat(),
         Command::SendIt => listed::<SendItSub>(),
         Command::Stage => [listed::<StageVerb>(), listed::<StageKind>()].concat(),

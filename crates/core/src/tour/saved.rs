@@ -134,6 +134,66 @@ pub fn digest(bundle: &[u8], notices: &[u8]) -> Sha256Hex {
     Sha256Hex::of_bytes(&bytes)
 }
 
+impl ChatOrigin {
+    fn label(&self) -> Option<String> {
+        let Self::Bound {
+            host,
+            store,
+            thread,
+        } = self
+        else {
+            return Some("origin unavailable".into());
+        };
+        let key = store.as_str();
+        if key.len() != 12 || !key.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')) {
+            return None;
+        }
+        let address = match host {
+            Host::Local => "local".into(),
+            Host::Socket(path) => path.to_str()?.to_owned(),
+            Host::Remote { host, port } => format!("{host}:{port}"),
+        };
+        if !super::text_ok(&address) {
+            return None;
+        }
+        Some(format!(
+            "{key} · {address} · {}",
+            thread.as_ref().map_or("main", ThreadId::as_str)
+        ))
+    }
+}
+
+impl Metadata {
+    pub fn valid_for(&self, id: TourId) -> bool {
+        self.id == id && self.origin.label().is_some() && super::bounded(&self.title.0, 100)
+    }
+
+    pub fn row(&self, bytes: u64, width: usize) -> String {
+        use crate::workers_view::{block, plain, spans_text};
+        let title = vec![
+            plain(self.id.to_string()),
+            plain(format!(
+                "  {} · {} bytes",
+                self.created.format("%Y-%m-%d %H:%M UTC"),
+                bytes
+            )),
+        ];
+        let lines = [
+            (
+                "Origin",
+                vec![plain(self.origin.label().unwrap_or_default())],
+            ),
+            ("Worker", vec![plain(self.worker.to_string())]),
+            ("Title", vec![plain(self.title.0.to_string())]),
+        ];
+        block(title, &lines, width.max(32))
+            .iter()
+            .map(|line| spans_text(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

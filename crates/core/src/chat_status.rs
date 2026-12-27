@@ -24,6 +24,7 @@ use crate::inbox::{Pick, Position, Selection};
 use crate::schedule::{Task, TaskStatus};
 use crate::schedule_command::{parse_schedule_args, ScheduleCommand};
 use crate::status_queue::QueueCell;
+use crate::tour::command::{self as tour, TourCommand};
 use crate::watch_command::{format_left, parse_watch_args, time_left, WatchCommand};
 use crate::watch_store::SavedWatch;
 use crate::worker::{Attention, ChildState, HarnessId, Report, ReportKind, SessionId, WorkerId};
@@ -297,7 +298,7 @@ pub enum Route {
     Watch(WatchCommand),
     Schedule(ScheduleCommand),
     Diff(DiffArgs),
-    Tour(Option<WorkerId>),
+    Tour(TourCommand),
     Workers(Option<String>),
     WorkerCosts(CostsArgs),
     Hold(HoldFilter),
@@ -433,7 +434,7 @@ impl Route {
             | Route::InboxUsage
             | Route::Watch(WatchCommand::List | WatchCommand::Usage)
             | Route::Schedule(ScheduleCommand::List | ScheduleCommand::Usage)
-            | Route::Tour(None)
+            | Route::Tour(TourCommand::Usage(_))
             | Route::Diff(DiffArgs::Usage(_) | DiffArgs::UnclosedQuote)
             | Route::Switch { parsed: Err(_), .. }
             | Route::ThreadOp { op: Err(_), .. }
@@ -458,7 +459,7 @@ impl Route {
             | Route::Rerender(_)
             | Route::Watch(WatchCommand::Start(_) | WatchCommand::Stop(_))
             | Route::Schedule(ScheduleCommand::Cancel(_))
-            | Route::Tour(Some(_))
+            | Route::Tour(_)
             | Route::Diff(DiffArgs::Target(_))
             | Route::Ignore => false,
         }
@@ -498,12 +499,7 @@ pub fn route_input(
                 Command::Watch => Route::Watch(parse_watch_args(args)),
                 Command::Schedule => Route::Schedule(parse_schedule_args(args)),
                 Command::Diff => Route::Diff(parse_diff_args(args)),
-                Command::Tour => Route::Tour(
-                    match args.split_whitespace().collect::<Vec<_>>().as_slice() {
-                        ["worker", id] => WorkerId::parse(id).ok(),
-                        _ => None,
-                    },
-                ),
+                Command::Tour => Route::Tour(tour::parse(args)),
                 Command::Workers => workers_route(args, line),
                 Command::Hold => hold_route(args, line, hold_targets),
                 Command::Nudge => Route::Nudge(parse_nudge_args(args)),

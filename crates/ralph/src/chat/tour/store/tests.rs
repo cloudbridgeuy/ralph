@@ -266,6 +266,238 @@ fn saved(config: &Path) -> Result<TourId, Box<dyn std::error::Error>> {
     result.ok_or_else(|| "not saved".into())
 }
 
+fn pause_at(store: &mut Store, point: &'static str) -> (mpsc::Receiver<()>, Arc<Barrier>) {
+    let (tx, rx) = mpsc::channel();
+    let barrier = Arc::new(Barrier::new(2));
+    let wait = barrier.clone();
+    store.checkpoint = Box::new(move |step| {
+        if step == point {
+            tx.send(()).map_err(io::Error::other)?;
+            wait.wait();
+        }
+        Ok(())
+    });
+    (rx, barrier)
+}
+
+#[test]
+fn open_and_delete_observe_one_order() -> Test {
+    for open_first in [true, false] {
+        let config = tempfile::tempdir()?;
+        let id = saved(config.path())?;
+        let mut reader = Store::new(config.path());
+        let mut remover = Store::new(config.path());
+        let (rx, barrier) = if open_first {
+            pause_at(&mut reader, "open")
+        } else {
+            pause_at(&mut remover, "delete")
+        };
+        let (go, start) = mpsc::channel();
+        let read = std::thread::spawn(move || {
+            if !open_first {
+                start.recv().map_err(io::Error::other)?;
+            }
+            reader.open(id)
+        });
+        let (send, wait) = mpsc::channel();
+        let delete = std::thread::spawn(move || {
+            if open_first {
+                wait.recv().map_err(io::Error::other)?;
+            }
+            remover.delete(id)
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5))?;
+        if open_first {
+            send.send(())?
+        } else {
+            go.send(())?
+        }
+        barrier.wait();
+        delete.join().map_err(|_| "delete panicked")??;
+        let opened = read.join().map_err(|_| "open panicked")?;
+        if open_first {
+            assert_eq!(opened?.0.encode(), sample()?.encode());
+        } else {
+            assert!(opened.is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
+        }
+        assert!(dirs(config.path())?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn delete_cannot_remove_staging_or_resurrect_a_tour() -> Test {
+    for publish_first in [true, false] {
+        let config = tempfile::tempdir()?;
+        let mut request = recording(config.path())?;
+        let id = TourId([42; 16]);
+        request.store.candidate = Some(id);
+        let mut remover = Store::new(config.path());
+        let (rx, barrier) = if publish_first {
+            pause_at(&mut request.store, "publish")
+        } else {
+            pause_at(&mut remover, "delete")
+        };
+        let checked = sample()?;
+        let (go, start) = mpsc::channel();
+        let (send, wait) = mpsc::channel();
+        let publish = std::thread::spawn(move || {
+            if !publish_first {
+                start.recv().map_err(|_| "channel closed")?;
+            }
+            request.finish(
+                &checked,
+                &[],
+                |status| assert!(matches!(status,Publication::Saved(key) if *key==id)),
+                |_| Ok(()),
+            )
+        });
+        let delete = std::thread::spawn(move || {
+            if publish_first {
+                wait.recv().map_err(io::Error::other)?;
+            }
+            remover.delete(id)
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(5))?;
+        if publish_first {
+            send.send(())?
+        } else {
+            go.send(())?
+        }
+        barrier.wait();
+        publish.join().map_err(|_| "publish panicked")??;
+        let deleted = delete.join().map_err(|_| "delete panicked")?;
+        if publish_first {
+            deleted?
+        } else {
+            assert!(deleted.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
+        }
+        assert_eq!(Store::new(config.path()).open(id).is_ok(), !publish_first);
+    }
+    Ok(())
+}
+
+#[test]
+fn damaged_and_future_files_do_not_hide_good_saves() -> Test {
+    let config = tempfile::tempdir()?;
+    let store = Store::new(config.path());
+    let good = saved(config.path())?;
+    let damaged = saved(config.path())?;
+    let future = saved(config.path())?;
+    let unsafe_id = saved(config.path())?;
+    let path = |id: TourId, name: &str| store.root.join(id.to_string()).join(name);
+    fs::write(path(damaged, "notices.json"), "invalid")?;
+    let meta = path(future, "meta.json");
+    let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&meta)?)?;
+    raw["version"] = serde_json::json!(2);
+    fs::write(&meta, serde_json::to_vec(&raw)?)?;
+    let target = path(good, "bundle.json");
+    let link = path(unsafe_id, "bundle.json");
+    fs::remove_file(&link)?;
+    symlink(&target, &link)?;
+    let list = store.list(80)?;
+    for id in [good, damaged, future, unsafe_id] {
+        assert!(list.contains(&id.to_string()), "{list}")
+    }
+    assert!(list.to_lowercase().contains("upgrade"));
+    for id in [damaged, future, unsafe_id] {
+        assert!(store.open(id).is_err())
+    }
+    for id in [future, unsafe_id] {
+        assert!(store.delete(id).is_err())
+    }
+    store.delete(damaged)?;
+    assert_eq!(store.open(good)?.0.encode(), sample()?.encode());
+    Ok(())
+}
+
+#[test]
+fn changed_quotes_block_reopen() -> Test {
+    let config = tempfile::tempdir()?;
+    let store = Store::new(config.path());
+    let id = saved(config.path())?;
+    let dir = store.root.join(id.to_string());
+    let bundle = dir.join("bundle.json");
+    let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&bundle)?)?;
+    raw["story"]["setup"]["after"]["lines"][0] = serde_json::json!("forged\n");
+    let bytes = serde_json::to_vec(&raw)?;
+    fs::write(bundle, &bytes)?;
+    let path = dir.join("meta.json");
+    let mut meta: Metadata = serde_json::from_slice(&fs::read(&path)?)?;
+    meta.digest = digest(&bytes, b"[]");
+    fs::write(path, serde_json::to_vec(&meta)?)?;
+    assert!(store.open(id).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "child process killed by the delete boundary test"]
+fn interrupted_delete() -> Test {
+    let mut input = io::stdin().lock().lines();
+    let mut store = Store::new(Path::new(&input.next().ok_or("root")??));
+    let id = TourId::parse(&input.next().ok_or("id")??)?;
+    let point = input.next().ok_or("step")??;
+    store.checkpoint = Box::new(move |step| {
+        if step == point {
+            println!("paused");
+            io::stdout().flush()?;
+            loop {
+                std::thread::park()
+            }
+        }
+        Ok(())
+    });
+    store.delete(id)?;
+    Err("no interruption".into())
+}
+
+#[test]
+fn a_kill_during_delete_leaves_a_whole_tour_or_no_tour() -> Test {
+    for point in [
+        "delete",
+        "renamed",
+        "delete-sync",
+        "unlinked",
+        "removed",
+        "clean",
+    ] {
+        let config = tempfile::tempdir()?;
+        let sibling = saved(config.path())?;
+        let id = saved(config.path())?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args([
+                "--ignored",
+                "--exact",
+                "chat::tour::store::tests::interrupted_delete",
+                "--nocapture",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        writeln!(
+            child.stdin.take().ok_or("stdin")?,
+            "{}\n{id}\n{point}",
+            config.path().display()
+        )?;
+        let reached = BufReader::new(child.stdout.take().ok_or("stdout")?)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("paused"));
+        if reached {
+            child.kill()?
+        }
+        assert!(!child.wait()?.success() && reached, "{point}");
+        let store = Store::new(config.path());
+        assert_eq!(store.open(sibling)?.0.encode(), sample()?.encode());
+        assert_eq!(store.open(id).is_ok(), point == "delete");
+        assert_eq!(
+            dirs(config.path())?.len(),
+            1 + usize::from(point == "delete")
+        );
+    }
+    Ok(())
+}
+
 fn beside_leftovers(check: impl Fn(&Path, TourId, TourId) -> Test) -> Test {
     for prefix in [".stage-", ".delete-"] {
         for link in [false, true] {
@@ -323,4 +555,47 @@ fn unsafe_leftovers_do_not_prevent_a_new_save() -> Test {
         }
         Ok(())
     })
+}
+
+#[test]
+fn unsafe_leftovers_do_not_prevent_list_open_or_delete() -> Test {
+    beside_leftovers(|config, good, stray| {
+        let store = Store::new(config);
+        let listed = store.list(80);
+        assert!(listed.is_ok(), "{listed:?}");
+        let listed = listed?;
+        assert!(listed.contains(&good.to_string()));
+        assert!(!listed.contains(&stray.to_string()));
+        assert_eq!(store.ids()?, [good]);
+        assert!(store
+            .open(stray)
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
+        assert_eq!(store.open(good)?.0.encode(), sample()?.encode());
+        store.delete(good)?;
+        assert!(store.ids()?.is_empty());
+        Ok(())
+    })
+}
+
+#[test]
+fn remote_addresses_list_as_host_and_port() -> Test {
+    use ralph_core::{chat_socket::StoreKey, serve_access::ConnectTarget};
+    for address in ["192.0.2.1", "chat.example.test"] {
+        let config = tempfile::tempdir()?;
+        let target =
+            ConnectTarget::parse(&format!("ralph://{address}:7001/?token={}", "a".repeat(64)))
+                .map_err(|e| e.to_string())?;
+        let origin = ChatOrigin::connected(&target, StoreKey::of(config.path()), None);
+        let store = Store::new(config.path());
+        Recording::prepare(Store::new(config.path()), &WorkerId::parse("w1")?, origin)?.finish(
+            &sample()?,
+            &[],
+            |status| assert!(matches!(status, Publication::Saved(_))),
+            |_| Ok(()),
+        )?;
+        let list = store.list(120)?;
+        assert!(list.contains(&format!("{address}:7001")), "{list}");
+        assert!(!list.contains("token"));
+    }
+    Ok(())
 }

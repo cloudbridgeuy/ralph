@@ -98,6 +98,15 @@ impl Completer for ChatCompleter {
 
 impl ChatCompleter {
     pub(super) fn suggest(&self, line: &str, pos: usize) -> Result<Vec<Suggestion>, String> {
+        self.suggest_in(line, pos, &ralph_server::config::config_dir())
+    }
+
+    pub(super) fn suggest_in(
+        &self,
+        line: &str,
+        pos: usize,
+        config: &Path,
+    ) -> Result<Vec<Suggestion>, String> {
         let status = (self.status)();
         let found = hold_completions(line, pos, &status)
             .or_else(|| nudge_completions(line, pos, &status))
@@ -107,8 +116,16 @@ impl ChatCompleter {
         let found = match found {
             Some(completion) => Some(completion),
             None => self
-                .keyword_completions(line, pos, &status)?
-                .or_else(|| path_completions(line, pos).map(SpecCompletion::from)),
+                .keyword_completions(line, pos, &status, config)?
+                .or_else(|| {
+                    if ralph_core::chat_help::Command::Tour
+                        .args(line.trim_start())
+                        .is_some()
+                    {
+                        return None;
+                    }
+                    path_completions(line, pos).map(SpecCompletion::from)
+                }),
         };
         Ok(found
             .map(|completion| {
@@ -132,6 +149,7 @@ impl ChatCompleter {
         line: &str,
         pos: usize,
         status: &Status,
+        config: &Path,
     ) -> Result<Option<SpecCompletion>, String> {
         let Some(before) = line.get(..pos).map(str::trim_start) else {
             return Ok(None);
@@ -153,7 +171,22 @@ impl ChatCompleter {
             (None, Vec::new())
         };
         let threads = thread_completion_names(&rows, current.as_ref());
+        let tours = if before
+            .rsplit_once(char::is_whitespace)
+            .is_some_and(|(typed, _)| {
+                matches!(
+                    typed.split_whitespace().collect::<Vec<_>>().as_slice(),
+                    ["/tour", "open" | "delete"]
+                )
+            }) {
+            super::tour::store::Store::new(config)
+                .ids()
+                .map_err(|e| format!("Cannot list saved tours: {e}"))?
+        } else {
+            Vec::new()
+        };
         let facts = CompletionFacts {
+            tours: &tours,
             current: current.as_ref(),
             threads: &threads,
             workers: &status.workers,

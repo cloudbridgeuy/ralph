@@ -10,6 +10,7 @@ use crate::chat_thread_id::ThreadRow;
 use crate::chat_thread_model::THREAD_MODEL_ALIASES;
 use crate::diff_command::{is_worker_id, DiffWord};
 use crate::schedule_command::ScheduleSub;
+use crate::tour::{command::Verb, saved::TourId};
 use crate::watch_command::{WatchFlag, WatchSub};
 use crate::worker_costs::views::View;
 use crate::worker_costs::window::Window;
@@ -62,6 +63,7 @@ pub struct CompletionFacts<'a> {
     pub current: Option<&'a ThreadId>,
     pub threads: &'a [String],
     pub workers: &'a [WorkerState],
+    pub tours: &'a [TourId],
     pub inbox_positions: &'a [crate::inbox::Position],
 }
 
@@ -168,7 +170,13 @@ fn command_offers(
         Command::Stage => stage_offers(args),
         Command::Diff => diff_offers(args, facts),
         Command::Tour => match args {
-            [] => Offers::keywords(["worker"]),
+            [] => every::<Verb>(),
+            ["open"] => Offers::names(facts.tours.iter().map(ToString::to_string)),
+            ["delete"] => Offers {
+                keywords: facts.tours.iter().map(ToString::to_string).collect(),
+                ..Offers::default()
+            },
+            ["delete", id] if TourId::parse(id).is_ok() => Offers::names(["--yes".to_owned()]),
             ["worker"] => Offers::names(
                 facts
                     .workers

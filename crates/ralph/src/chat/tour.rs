@@ -316,3 +316,39 @@ fn run_local(
     }
     result.map_err(|e| charged(e, harness))
 }
+
+use ralph_core::tour::command::{TourCommand, USAGE};
+use ralph_core::tour::saved::TourId;
+
+pub(super) fn replay(bundle: &CheckedBundle, notices: &[String], id: TourId) -> Result<(), String> {
+    ready()?.play(bundle, notices, &store::Publication::Saved(id))
+}
+
+pub(super) fn manage(
+    command: &TourCommand,
+    config: &Path,
+    width: usize,
+    play: impl FnOnce(&CheckedBundle, &[String], TourId) -> Result<(), String>,
+) -> String {
+    let store = store::Store::new(config);
+    match command {
+        TourCommand::List => store
+            .list(width)
+            .unwrap_or_else(|e| format!("Cannot list saved tours: {e}")),
+        TourCommand::Open(id) => match store.open(*id) {
+            Ok((bundle, notices)) => play(&bundle, &notices, *id)
+                .err()
+                .map(|e| format!("Cannot play tour: {e}. Reopen with /tour open {id}"))
+                .unwrap_or_default(),
+            Err(e) => format!("Cannot open tour {id}: {e}"),
+        },
+        TourCommand::Delete(id) => match store.delete(*id) {
+            Ok(()) => format!("Deleted local tour {id}"),
+            Err(e) => format!("Cannot finish deleting tour {id}: {e}"),
+        },
+        TourCommand::Usage(Some(id)) => {
+            format!("To delete this local copy, run /tour delete {id} --yes")
+        }
+        TourCommand::Usage(None) | TourCommand::Worker(_) => USAGE.into(),
+    }
+}

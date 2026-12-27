@@ -466,10 +466,8 @@ pub(super) fn run(remote: &RemoteSession, route: Route) -> Result<Flow, Box<dyn 
         Route::Rerender(n) => run_rerender(remote, n),
         Route::View(args) => run_view(remote, args),
         Route::Diff(DiffArgs::Target(target)) => run_diff(remote, target),
-        Route::Tour(Some(worker)) => run_tour(remote, &worker),
-        Route::Tour(None) => {
-            remote.printer.line(&"Usage: /tour worker <id>");
-            Ok(Flow::Continue)
+        Route::Tour(ralph_core::tour::command::TourCommand::Worker(worker)) => {
+            run_tour(remote, &worker)
         }
         Route::Diff(DiffArgs::Usage(usage)) => {
             remote.printer.line(&usage);
@@ -948,7 +946,7 @@ vim.cmd('qa!')
         assert_eq!(handle(&session, "/tour").unwrap(), Flow::Continue);
         assert_eq!(
             captured.lock().unwrap().as_str(),
-            "Usage: /tour worker <id>\n"
+            format!("{}\n", ralph_core::tour::command::USAGE)
         );
     }
 }
