@@ -20,8 +20,8 @@ use ralph_core::chat_draft::{editor_prefill, Draft};
 use ralph_core::chat_pair::{attached_outputs, info_text, output_toast, PairInfo};
 use ralph_core::chat_pane::{
     mid_turn, pane_action, reply_choice_key, reply_step, step, Activity, BusyText, Effect, Event,
-    MidTurn, Pane, PaneAction, PaneInput, PaneKey, Recall, ReplyEffect, ReplyEvent, ReplyFocus,
-    ReplyPhase, Resume, Size, ToastLine,
+    HoldInput, HoldWait, MidTurn, Pane, PaneAction, PaneInput, PaneKey, Recall, ReplyEffect,
+    ReplyEvent, ReplyFocus, ReplyPhase, Resume, Size, ToastLine,
 };
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::{priority_footer, route_input, EmptySubmit, Route, Status};
@@ -135,6 +135,7 @@ pub(in crate::chat) fn open(
         stop,
         shell,
         next_question: std::cell::Cell::new(0),
+        hold: Default::default(),
         quit: std::cell::Cell::new(false),
         failed: Default::default(),
         return_gate,
@@ -251,10 +252,10 @@ impl Shell {
         match msg {
             Inbound::Return(item) => self.returns.waiting.push_back(item),
             Inbound::Event(event) => self.apply(vec![event]),
-            Inbound::HoldStarted(cancel) => {
+            Inbound::HoldStarted(cancel, wait) => {
                 if matches!(self.pane.activity, Activity::Idle) {
                     self.cancel = Some(cancel);
-                    self.apply(vec![Event::HoldStarted]);
+                    self.apply(vec![Event::HoldStarted(wait)]);
                 }
             }
             Inbound::Draft(text) => {
@@ -411,11 +412,30 @@ impl Shell {
                 priority_footer(text.as_str(), usize::from(columns), self.input.mode()),
             ),
             None => {
-                let running = (self.turn_runs() || self.watching).then_some(Running::Turn {
-                    queued: self.queue.entries.len(),
-                });
+                let running = match self.pane.held_workers.as_ref().map(|held| &held.wait) {
+                    Some(HoldWait::Report { since, .. }) => Some(Running::Hold {
+                        seconds: since.elapsed().as_secs(),
+                    }),
+                    Some(HoldWait::Tour { .. }) | None => (self.turn_runs() || self.watching)
+                        .then_some(Running::Turn {
+                            queued: self.queue.entries.len(),
+                        }),
+                };
                 let facts = bar.clone().map(Status::from).unwrap_or_default();
-                (running, self.pane.footer(&facts, self.input.mode()))
+                (
+                    running,
+                    self.pane.footer(
+                        &facts,
+                        self.input.mode(),
+                        if self.recall.preview().is_some() {
+                            HoldInput::Search
+                        } else if !self.draft_is_empty() {
+                            HoldInput::Draft
+                        } else {
+                            HoldInput::Empty
+                        },
+                    ),
+                )
             }
         };
         if let Activity::Asking { kind, .. } = self.pane.activity {

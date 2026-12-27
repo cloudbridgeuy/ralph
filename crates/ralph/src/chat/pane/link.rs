@@ -3,7 +3,7 @@ use crate::chat::queue::{Queue, Queued};
 use ralph_core::cancel::CancelToken;
 use ralph_core::chat_edit_mode::EditMode;
 use ralph_core::chat_pair::{PairId, QuestionKind};
-use ralph_core::chat_pane::{BusyText, Event};
+use ralph_core::chat_pane::{BusyText, Event, HoldWait};
 use ralph_core::chat_runs::Lands;
 use ralph_core::chat_status::Route;
 use ralph_core::chat_surf::Trail;
@@ -49,7 +49,7 @@ impl QuestionText {
 
 pub(in crate::chat) enum Inbound {
     Event(Event),
-    HoldStarted(CancelToken),
+    HoldStarted(CancelToken, HoldWait),
     Draft(String),
     Return(Queued),
     History(Vec<String>),
@@ -129,6 +129,7 @@ pub(in crate::chat) struct Panel {
     pub(in crate::chat) to: Sender<Inbound>,
     pub(in crate::chat) from: Receiver<Outbound>,
     pub(in crate::chat) next_question: Cell<u64>,
+    pub(in crate::chat) hold: RefCell<Option<(u64, HoldWait)>>,
     pub(in crate::chat) quit: Cell<bool>,
     pub(super) stop: Arc<AtomicBool>,
     pub(super) shell: Option<JoinHandle<VecDeque<Queued>>>,
@@ -203,6 +204,7 @@ impl Panel {
             failed: Default::default(),
             return_gate: Default::default(),
             next_question: std::cell::Cell::new(0),
+            hold: Default::default(),
             quit: std::cell::Cell::new(false),
         }
     }

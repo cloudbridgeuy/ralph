@@ -5,9 +5,11 @@ use crate::chat::hold_progress::HoldPanel;
 use crate::chat::prompt::hold_size;
 use crate::chat::queue::Queued;
 use crate::chat::send_it::prefill_commands;
+use ralph_core::chat_help::Command;
+use ralph_core::chat_hold::HoldFilter;
 use ralph_core::chat_hold_progress::HoldProgress;
 use ralph_core::chat_pair::QuestionKind;
-use ralph_core::chat_pane::Event;
+use ralph_core::chat_pane::{Event, HoldWait};
 use ralph_core::serve_hold_seat::HoldReport;
 use reedline::Reedline;
 use std::collections::VecDeque;
@@ -123,7 +125,7 @@ impl RemoteSession {
     ) -> Result<Option<Option<WireScreen>>, Box<dyn Error>> {
         lock(&self.stream).send(&encode_frame(id, request))?;
         let resumes = matches!(request, ClientMsg::HoldResume { .. });
-        let mut progress = Progress::new(self, request, cancel);
+        let mut progress = Progress::new(self, id, request, cancel);
         let mut holding = resumes || matches!(request, ClientMsg::Hold { .. });
         let mut last_ping = Instant::now();
         let mut sent = false;
@@ -243,13 +245,13 @@ impl RemoteSession {
 
 enum Target<'a> {
     Inline(HoldPanel),
-    Pane(&'a Sender<Inbound>, &'a Mutex<Wire>),
+    Pane(Option<&'a Sender<Inbound>>, &'a Mutex<Wire>),
 }
 
 struct Progress<'a>(Option<Target<'a>>);
 
 impl<'a> Progress<'a> {
-    fn new(remote: &'a RemoteSession, request: &ClientMsg, cancel: &CancelToken) -> Self {
+    fn new(remote: &'a RemoteSession, id: u64, request: &ClientMsg, cancel: &CancelToken) -> Self {
         if !matches!(
             request,
             ClientMsg::Hold { progress: true, .. } | ClientMsg::HoldResume { .. }
@@ -257,21 +259,52 @@ impl<'a> Progress<'a> {
             return Self(None);
         }
         match &remote.typing.link {
-            Some(link) => Self::pane(&link.to, &remote.stream, cancel),
+            Some(link) => {
+                let wait = match request {
+                    ClientMsg::Hold { line, .. } => {
+                        let wait = Command::Hold
+                            .args(line.trim())
+                            .and_then(HoldFilter::parse)
+                            .map(|filter| HoldWait::Report {
+                                filter,
+                                since: Instant::now(),
+                            });
+                        link.hold.replace(wait.clone().map(|wait| (id, wait)));
+                        wait
+                    }
+                    ClientMsg::HoldResume { .. } => link
+                        .hold
+                        .borrow()
+                        .as_ref()
+                        .filter(|(request_id, _)| *request_id == id)
+                        .map(|(_, wait)| wait.clone()),
+                    _ => None,
+                };
+                Self::pane(&link.to, &remote.stream, cancel, wait)
+            }
             None => Self(Some(Target::Inline(HoldPanel::remote(local::colored(
                 remote.stdout_is_tty,
             ))))),
         }
     }
 
-    fn pane(to: &'a Sender<Inbound>, wire: &'a Mutex<Wire>, cancel: &CancelToken) -> Self {
+    fn pane(
+        to: &'a Sender<Inbound>,
+        wire: &'a Mutex<Wire>,
+        cancel: &CancelToken,
+        wait: Option<HoldWait>,
+    ) -> Self {
         lock(wire).hold_input = HoldInput::PaneExchange;
-        let _ = to.send(Inbound::HoldStarted(cancel.clone()));
+        let to = wait.and_then(|wait| {
+            to.send(Inbound::HoldStarted(cancel.clone(), wait))
+                .ok()
+                .map(|()| to)
+        });
         Self(Some(Target::Pane(to, wire)))
     }
 
     fn update(&mut self, workers: Vec<HoldProgress>) {
-        if let Some(Target::Pane(to, _)) = &self.0 {
+        if let Some(Target::Pane(Some(to), _)) = &self.0 {
             let _ = to.send(Inbound::Event(Event::HeldWorkers(workers)));
             return;
         }
@@ -309,7 +342,9 @@ impl<'a> Progress<'a> {
         self.clear();
         if let Some(Target::Pane(to, wire)) = self.0.take() {
             lock(wire).hold_input = HoldInput::PaneIdle;
-            let _ = to.send(Inbound::Event(Event::HoldEnded));
+            if let Some(to) = to {
+                let _ = to.send(Inbound::Event(Event::HoldEnded));
+            }
         }
     }
 }
@@ -324,15 +359,34 @@ impl Drop for Progress<'_> {
 mod tests {
     use super::super::tests::pair_session;
     use super::*;
+    use crate::chat::pane::Panel;
+    use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
     use ralph_server::chat::serve_proto::decode_frame;
     use std::io::Read;
+    use std::num::NonZeroU64;
+
+    fn report_wait() -> HoldWait {
+        HoldWait::Report {
+            filter: HoldFilter::Source("W1".into()),
+            since: Instant::now(),
+        }
+    }
+
+    fn started(from: &Receiver<Inbound>) -> (CancelToken, HoldWait) {
+        let Ok(Inbound::HoldStarted(cancel, wait @ HoldWait::Report { .. })) = from.try_recv()
+        else {
+            panic!("expected report hold start");
+        };
+        (cancel, wait)
+    }
 
     #[test]
     fn pane_progress_sends_empty_replacements_and_ends_once() {
         let (session, _server) = pair_session(Duration::from_millis(10));
         let (to, from) = std::sync::mpsc::channel();
         let cancel = CancelToken::default();
-        let mut progress = Progress::pane(&to, &session.stream, &cancel);
+        let wait = report_wait();
+        let mut progress = Progress::pane(&to, &session.stream, &cancel, Some(wait.clone()));
         assert!(matches!(
             lock(&session.stream).hold_input,
             HoldInput::PaneExchange
@@ -346,17 +400,16 @@ mod tests {
         progress.update(Vec::new());
         drop(progress);
         drop(to);
-        let Inbound::HoldStarted(received) = from.recv().unwrap() else {
-            panic!("expected hold start");
-        };
+        let (received, started) = started(&from);
+        assert_eq!(started, wait);
         received.cancel();
         assert!(cancel.is_cancelled());
         assert!(
-            matches!(from.recv().unwrap(), Inbound::Event(Event::HeldWorkers(workers)) if workers.is_empty())
+            matches!(from.try_recv(), Ok(Inbound::Event(Event::HeldWorkers(workers))) if workers.is_empty())
         );
         assert!(matches!(
-            from.recv().unwrap(),
-            Inbound::Event(Event::HoldEnded)
+            from.try_recv(),
+            Ok(Inbound::Event(Event::HoldEnded))
         ));
         assert!(from.try_recv().is_err());
     }
@@ -366,27 +419,85 @@ mod tests {
         let (session, _server) = pair_session(Duration::from_millis(10));
         let (to, from) = std::sync::mpsc::channel();
         let cancel = CancelToken::default();
-        drop(Progress::pane(&to, &session.stream, &cancel));
+        let wait = report_wait();
+        drop(Progress::pane(
+            &to,
+            &session.stream,
+            &cancel,
+            Some(wait.clone()),
+        ));
         assert!(matches!(
             lock(&session.stream).hold_input,
             HoldInput::PaneIdle
         ));
         drop(to);
-        let Inbound::HoldStarted(received) = from.recv().unwrap() else {
-            panic!("expected hold start");
-        };
+        let (received, started) = started(&from);
+        assert_eq!(started, wait);
         received.cancel();
         assert!(cancel.is_cancelled());
         assert!(matches!(
-            from.recv().unwrap(),
-            Inbound::Event(Event::HoldEnded)
+            from.try_recv(),
+            Ok(Inbound::Event(Event::HoldEnded))
         ));
         drop(from);
         let (to, from) = std::sync::mpsc::channel();
         drop(from);
-        let mut progress = Progress::pane(&to, &session.stream, &cancel);
+        let mut progress = Progress::pane(&to, &session.stream, &cancel, Some(wait));
         progress.update(Vec::new());
         progress.finish();
+    }
+
+    #[test]
+    fn pane_resume_keeps_target_and_clock_for_the_original_request() {
+        let (mut session, _server) = pair_session(Duration::from_millis(10));
+        let (to, from) = std::sync::mpsc::channel();
+        let (_out, panel_from) = std::sync::mpsc::channel();
+        session.typing.link = Some(Panel::for_test(to, panel_from));
+        let id = 7;
+        let hold = ClientMsg::Hold {
+            thread: None,
+            line: "/hold W1".into(),
+            progress: true,
+        };
+        let resume = ClientMsg::HoldResume {
+            thread: None,
+            hold_id: HoldId(NonZeroU64::MIN),
+            number: ResumeNumber(1),
+        };
+        let cancel = CancelToken::default();
+        drop(Progress::new(&session, id, &hold, &cancel));
+        let (_, wait) = started(&from);
+        assert!(
+            matches!(&wait, HoldWait::Report { filter: HoldFilter::Source(source), .. } if source == "W1")
+        );
+        assert!(matches!(
+            from.try_recv(),
+            Ok(Inbound::Event(Event::HoldEnded))
+        ));
+
+        let mut other = Progress::new(&session, id + 1, &resume, &cancel);
+        assert!(matches!(
+            lock(&session.stream).hold_input,
+            HoldInput::PaneExchange
+        ));
+        other.update(Vec::new());
+        drop(other);
+        assert!(matches!(
+            lock(&session.stream).hold_input,
+            HoldInput::PaneIdle
+        ));
+        assert!(from.try_recv().is_err());
+
+        drop(Progress::new(&session, id, &resume, &cancel));
+        let (received, resumed) = started(&from);
+        assert_eq!(resumed, wait);
+        received.cancel();
+        assert!(cancel.is_cancelled());
+        assert!(matches!(
+            from.try_recv(),
+            Ok(Inbound::Event(Event::HoldEnded))
+        ));
+        assert!(from.try_recv().is_err());
     }
 
     fn end_after(replies: &[ServerMsg], wait: Duration) -> (Vec<ClientMsg>, Duration) {

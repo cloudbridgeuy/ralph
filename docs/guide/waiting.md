@@ -48,6 +48,8 @@ normal inbox turn and starts no model turn of its own. During a turn the command
 - When every target is a worker that exited and no matching report waits, the hold ends
   with `<targets> exited; no report is pending`. A bare hold, watches and schedules stay
   open.
+- In the split pane, the status line shows the hold duration and the footer names targets in order when they fit, otherwise showing a count.
+  Ctrl-C first clears a draft or exits history search; with an empty prompt it ends the hold.
 - Ctrl-Q, Ctrl-D or Ctrl-C leave the hold; see [Keys: /hold](../keys.md#keys-during-hold).
 - With `[chat] hold_progress` on, one dim line per held worker shows its state, rebase
   step and commits, for example `GUZ-1162 · held 14m · busy · rebase 9/15 · 3 commits`.

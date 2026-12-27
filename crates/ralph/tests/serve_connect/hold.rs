@@ -82,14 +82,30 @@ fn prompt_hold_places_workers_above_hints_and_clears_them() {
     fixture.wait_for("held worker above key hints", |f| {
         let screen = f.visible(&pty.output);
         let lines: Vec<_> = screen.lines().collect();
-        lines
-            .windows(2)
-            .any(|rows| rows[0].contains("W1 · held ") && rows[1].contains("Enter send"))
-            .then_some(())
+        let timed = lines.first().is_some_and(|row| {
+            let mut words = row.split_whitespace();
+            words.next() == Some("HOLD")
+                && words
+                    .next()
+                    .and_then(|elapsed| elapsed.strip_suffix('s'))
+                    .is_some_and(|seconds| seconds.parse::<u64>().is_ok())
+        });
+        (timed
+            && lines.windows(2).any(|rows| {
+                rows[0].contains("W1 · held ") && rows[1].contains("holding W1 · Ctrl-C ends")
+            }))
+        .then_some(())
     });
     fixture.report(&fixture.store(), "W1", "FIRST-REPORT");
     fixture.wait_for("held worker to clear", |f| {
-        (!f.visible(&pty.output).contains("W1 · held ")).then_some(())
+        let screen = f.visible(&pty.output);
+        (!screen.contains("W1 · held ")
+            && !screen.contains("holding W1 · Ctrl-C ends")
+            && !screen
+                .lines()
+                .next()
+                .is_some_and(|row| row.trim_start().starts_with("HOLD ")))
+        .then_some(())
     });
 }
 

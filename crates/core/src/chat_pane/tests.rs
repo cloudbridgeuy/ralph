@@ -1,6 +1,7 @@
 use super::*;
 use crate::chat_draft::Draft;
 use crate::chat_edit_mode::PromptMode;
+use crate::chat_hold::HoldFilter;
 use crate::chat_pair::QuestionKind;
 use crate::chat_status::{route_input, EmptySubmit, Route, Status};
 use crate::chat_switch::SwitchRequest;
@@ -43,7 +44,20 @@ fn unread(count: usize) -> Status {
 }
 
 fn rendered(pane: &Pane) -> String {
-    pane.footer(&Status::default(), PromptMode::Emacs)
+    rendered_for(pane, HoldInput::Empty)
+}
+
+fn rendered_for(pane: &Pane, input: HoldInput) -> String {
+    pane.footer(&Status::default(), PromptMode::Emacs, input)
+}
+
+fn report_hold(filter: HoldFilter, since: Instant) -> Event {
+    Event::HoldStarted(HoldWait::Report { filter, since })
+}
+
+fn resized(pane: Pane, columns: u16) -> Pane {
+    let rows = pane.size.rows;
+    step(pane, Event::Resized(Size { columns, rows }), at(0)).0
 }
 
 #[test]
@@ -123,10 +137,176 @@ fn a_turn_that_ends_while_a_question_waits_leaves_idle_after_the_answer() {
 
 #[test]
 fn a_hold_runs_from_idle_and_back() {
-    let (pane, _) = feed(pane(), [Event::HoldStarted]);
+    let (pane, _) = feed(pane(), [report_hold(HoldFilter::Any, at(0))]);
     assert_eq!(pane.activity, Activity::Holding);
     let (pane, _) = feed(pane, [Event::HoldEnded]);
     assert_eq!(pane.activity, Activity::Idle);
+}
+
+#[test]
+fn hold_footer_keeps_target_and_end_key_when_notices_expire() {
+    let (pane, _) = feed(
+        pane(),
+        [
+            report_hold(HoldFilter::Source("site-additions".into()), at(0)),
+            Event::Kept("first".into()),
+            Event::Kept("second".into()),
+        ],
+    );
+    let (pane, _) = step(pane, Event::Tick, at(10));
+    for columns in [44, 80, 120] {
+        let pane = resized(pane.clone(), columns);
+        let expected = if columns == 44 {
+            "holding site-additions · Ctrl-C ends"
+        } else {
+            "holding site-additions · Ctrl-C ends · 2 notices Ctrl+T"
+        };
+        assert_eq!(rendered(&pane), expected, "{columns}");
+    }
+}
+
+#[test]
+fn bare_hold_footer_explains_what_ends_the_wait() {
+    let (pane, _) = feed(pane(), [report_hold(HoldFilter::Any, at(0))]);
+    assert_eq!(rendered(&pane), "holding any report · Ctrl-C ends");
+    assert_eq!(rendered(&resized(pane, 25)), "Ctrl-C ends");
+}
+
+#[test]
+fn hold_footer_compacts_multiple_and_long_targets() {
+    let (multiple, _) = feed(
+        pane(),
+        [report_hold(
+            HoldFilter::Set(vec!["site-additions".into(), "other".into()]),
+            at(0),
+        )],
+    );
+    assert_eq!(
+        rendered(&multiple),
+        "holding site-additions other · Ctrl-C ends"
+    );
+    assert_eq!(rendered(&resized(multiple, 25)), "Ctrl-C ends");
+
+    let (long, _) = feed(
+        pane(),
+        [report_hold(HoldFilter::Source("a".repeat(100)), at(0))],
+    );
+    for columns in [44, 80, 120] {
+        let shown = rendered(&resized(long.clone(), columns));
+        assert_eq!(shown, "holding 1 target · Ctrl-C ends", "{columns}");
+        assert!(unicode_width::UnicodeWidthStr::width(shown.as_str()) <= usize::from(columns));
+    }
+}
+
+#[test]
+fn hold_footer_preserves_target_order_and_compacts_only_the_whole_list() {
+    let (held, _) = feed(
+        pane(),
+        [report_hold(
+            HoldFilter::Set(vec!["GUZ-2247".into(), "GUZ-2298".into()]),
+            at(0),
+        )],
+    );
+    for columns in [39, 44, 80, 120] {
+        assert_eq!(
+            rendered(&resized(held.clone(), columns)),
+            "holding GUZ-2247 GUZ-2298 · Ctrl-C ends",
+            "{columns}"
+        );
+    }
+    assert_eq!(
+        rendered(&resized(held.clone(), 38)),
+        "holding 2 targets · Ctrl-C ends"
+    );
+    assert_eq!(
+        rendered_for(&resized(held.clone(), 47), HoldInput::Draft),
+        "holding GUZ-2247 GUZ-2298 · Ctrl-C clears draft"
+    );
+    assert_eq!(
+        rendered_for(&resized(held, 46), HoldInput::Draft),
+        "holding 2 targets · Ctrl-C clears draft"
+    );
+    let (held, _) = feed(
+        pane(),
+        [report_hold(
+            HoldFilter::Set(vec!["zeta".into(), "alpha".into(), "middle".into()]),
+            at(0),
+        )],
+    );
+    assert_eq!(rendered(&held), "holding zeta alpha middle · Ctrl-C ends");
+}
+
+#[test]
+fn hold_footer_keeps_all_target_names_before_notices() {
+    let (held, _) = feed(
+        pane(),
+        [
+            report_hold(
+                HoldFilter::Set(vec!["GUZ-2247".into(), "GUZ-2298".into()]),
+                at(0),
+            ),
+            Event::Kept("first".into()),
+            Event::Kept("second".into()),
+        ],
+    );
+    let (held, _) = step(held, Event::Tick, at(10));
+    assert_eq!(
+        rendered(&resized(held.clone(), 44)),
+        "holding GUZ-2247 GUZ-2298 · Ctrl-C ends"
+    );
+    assert_eq!(
+        rendered(&resized(held, 80)),
+        "holding GUZ-2247 GUZ-2298 · Ctrl-C ends · 2 notices Ctrl+T"
+    );
+}
+
+#[test]
+fn hold_footer_describes_interrupt_for_input_focus() {
+    let (pane, _) = feed(pane(), [report_hold(HoldFilter::Any, at(0))]);
+    assert_eq!(
+        rendered_for(&pane, HoldInput::Draft),
+        "holding any report · Ctrl-C clears draft"
+    );
+    assert_eq!(
+        rendered_for(&pane, HoldInput::Search),
+        "holding any report · Ctrl-C exits search"
+    );
+}
+
+#[test]
+fn hold_footer_yields_to_toasts_and_questions_and_clears_when_hold_ends() {
+    let (held, _) = feed(
+        pane(),
+        [report_hold(HoldFilter::Any, at(0)), changed("saved")],
+    );
+    assert_eq!(rendered(&held), "saved");
+    let (held, _) = step(held, Event::Tick, at(10));
+    assert_eq!(rendered(&held), "holding any report · Ctrl-C ends");
+    let (asked, _) = step(
+        held.clone(),
+        Event::Asked(QuestionKind::YesNoAlways),
+        at(11),
+    );
+    assert_eq!(
+        rendered(&asked),
+        crate::chat_pair::pending_hint(QuestionKind::YesNoAlways)
+    );
+    let (answered, _) = step(asked, Event::Answered, at(12));
+    assert_eq!(rendered(&answered), rendered(&pane()));
+    let (ended, _) = step(held.clone(), Event::HoldEnded, at(11));
+    assert_eq!(rendered(&ended), rendered(&pane()));
+    let (working, _) = step(held, Event::TurnStarted, at(11));
+    assert_eq!(rendered(&working), rendered(&pane()));
+}
+
+#[test]
+fn a_tour_keeps_the_normal_footer() {
+    let (tour, _) = feed(
+        pane(),
+        [Event::HoldStarted(HoldWait::Tour { since: at(0) })],
+    );
+    assert_eq!(tour.activity, Activity::Holding);
+    assert_eq!(rendered(&tour), rendered(&pane()));
 }
 
 #[test]
@@ -529,7 +709,7 @@ fn walk_hold(pane: &Pane, left: usize) {
         return;
     }
     let events = [
-        Event::HoldStarted,
+        report_hold(HoldFilter::Source("W1".into()), at(0)),
         Event::HeldWorkers(vec![held_worker()]),
         Event::HeldWorkers(vec![]),
         Event::HoldEnded,
@@ -546,14 +726,25 @@ fn walk_hold(pane: &Pane, left: usize) {
             "{event:?}"
         );
         match event {
-            Event::HoldStarted if pane.activity == Activity::Idle => {
-                assert_eq!(next.held_workers.as_ref().unwrap().since, at(1));
-                assert!(next.held_workers.as_ref().unwrap().workers.is_empty());
+            Event::HoldStarted(ref wait) if pane.activity == Activity::Idle => {
+                assert_eq!(
+                    next.held_workers.as_ref().map(|held| &held.wait),
+                    Some(wait)
+                );
+                assert!(next
+                    .held_workers
+                    .as_ref()
+                    .is_some_and(|held| held.workers.is_empty()));
             }
             Event::HeldWorkers(ref workers) if pane.activity == Activity::Holding => {
-                let held = next.held_workers.as_ref().unwrap();
+                let Some(held) = next.held_workers.as_ref() else {
+                    panic!("expected held workers");
+                };
                 assert_eq!(&held.workers, workers);
-                assert_eq!(held.since, pane.held_workers.as_ref().unwrap().since);
+                assert_eq!(
+                    Some(&held.wait),
+                    pane.held_workers.as_ref().map(|held| &held.wait)
+                );
             }
             Event::HeldWorkers(_) => assert_eq!(next.held_workers, pane.held_workers),
             Event::HoldEnded | Event::Asked(_) | Event::TurnStarted => {

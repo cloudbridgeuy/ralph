@@ -108,7 +108,7 @@ pub(super) fn held_rows(pane: &Pane) -> Vec<Row> {
     pane.held_workers.as_ref().map_or_else(Vec::new, |held| {
         progress_rows(
             &held.workers,
-            held.since.elapsed().as_secs(),
+            held.wait.since().elapsed().as_secs(),
             HoldLayout {
                 width: usize::from(pane.size.columns),
                 slots: usize::from(pane.size.rows.saturating_sub(3).min(4)),
@@ -318,6 +318,7 @@ mod tests {
         let footer = pane.footer(
             &Default::default(),
             ralph_core::chat_edit_mode::PromptMode::Emacs,
+            ralph_core::chat_pane::HoldInput::Empty,
         );
         let rows = shown_with(&mut terminal, &pane, &input(""), &footer);
         assert_eq!(count(&rows, "STATUS"), 1);
@@ -349,6 +350,7 @@ mod tests {
         let footer = noticed.footer(
             &Default::default(),
             ralph_core::chat_edit_mode::PromptMode::Emacs,
+            ralph_core::chat_pane::HoldInput::Empty,
         );
         let after = shown_with(&mut terminal, &noticed, &draft, &footer);
         assert!(at.is_some());
@@ -510,6 +512,7 @@ mod tests {
         let footer = pane.footer(
             &Default::default(),
             ralph_core::chat_edit_mode::PromptMode::Emacs,
+            ralph_core::chat_pane::HoldInput::Empty,
         );
         let rows = shown_with(&mut terminal, &pane, &input("typed"), &footer);
         assert!(rows[1].starts_with("typed"), "{rows:#?}");
@@ -574,8 +577,32 @@ mod tests {
     }
 
     fn holding(columns: u16, height: u16, count: usize) -> Pane {
-        let (pane, _) = step(pane(columns, height), Event::HoldStarted, Instant::now());
-        step(pane, Event::HeldWorkers(workers(count)), Instant::now()).0
+        use ralph_core::chat_hold::HoldFilter;
+        use ralph_core::chat_pane::HoldWait;
+
+        let since = Instant::now();
+        let (pane, _) = step(
+            pane(columns, height),
+            Event::HoldStarted(HoldWait::Report {
+                filter: HoldFilter::Any,
+                since,
+            }),
+            since,
+        );
+        step(pane, Event::HeldWorkers(workers(count)), since).0
+    }
+
+    fn shown_with_draft_footer(
+        terminal: &mut Terminal<TestBackend>,
+        pane: &Pane,
+        draft: &TextArea,
+    ) -> Vec<String> {
+        let footer = pane.footer(
+            &Default::default(),
+            ralph_core::chat_edit_mode::PromptMode::Emacs,
+            ralph_core::chat_pane::HoldInput::Draft,
+        );
+        shown_with(terminal, pane, draft, &footer)
     }
 
     #[test]
@@ -616,10 +643,10 @@ mod tests {
 
     #[test]
     fn held_workers_fit_above_footer_and_preserve_draft() {
-        for (width, height) in [(80, 24), (44, 30)] {
+        for (width, height) in [(44, 30), (80, 24), (120, 24)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let draft = input("first line\nsecond line");
-            let rows = shown(&mut terminal, &holding(width, height, 4), &draft);
+            let rows = shown_with_draft_footer(&mut terminal, &holding(width, height, 4), &draft);
             assert!(rows[1].starts_with("first line"), "{rows:#?}");
             assert!(rows[2].starts_with("second line"), "{rows:#?}");
             for n in 1..=4 {
@@ -628,7 +655,10 @@ mod tests {
                     "{rows:#?}"
                 );
             }
-            assert!(rows[usize::from(height) - 1].starts_with("FOOTER"));
+            assert_eq!(
+                rows[usize::from(height) - 1].trim_end(),
+                "holding any report · Ctrl-C clears draft"
+            );
         }
     }
 
@@ -655,7 +685,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let draft = input("draft\nmore");
         let pane = holding(80, 24, 4);
-        let before = shown(&mut terminal, &pane, &draft);
+        let before = shown_with_draft_footer(&mut terminal, &pane, &draft);
         assert_eq!(count(&before, "held"), 4);
         terminal.backend_mut().resize(44, 8);
         let (pane, _) = step(
@@ -674,12 +704,14 @@ mod tests {
             Event::Asked(ralph_core::chat_pair::QuestionKind::YesNo),
             Instant::now(),
         );
-        let question = shown(&mut terminal, &asked, &draft);
+        let question = shown_with_draft_footer(&mut terminal, &asked, &draft);
         assert_eq!(count(&question, "held"), 0);
+        assert_eq!(count(&question, "holding any report"), 0);
         assert!(question[1].starts_with("draft"));
         let (ended, _) = step(pane, Event::HoldEnded, Instant::now());
-        let cleared = shown(&mut terminal, &ended, &draft);
+        let cleared = shown_with_draft_footer(&mut terminal, &ended, &draft);
         assert_eq!(count(&cleared, "held"), 0);
+        assert_eq!(count(&cleared, "holding any report"), 0);
         assert!(cleared[2].starts_with("more"));
     }
 }

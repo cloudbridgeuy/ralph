@@ -215,16 +215,29 @@ fn interrupt_clears_draft_before_declining() {
 #[test]
 fn hold_token_respects_activity_and_late_end_preserves_turn() {
     use super::*;
+    use ralph_core::chat_hold::HoldFilter;
+
     let (mut shell, _) = unhinted_question();
+    let wait = HoldWait::Report {
+        filter: HoldFilter::Any,
+        since: Instant::now(),
+    };
     let ignored = CancelToken::default();
-    shell.inbound(Inbound::HoldStarted(ignored.clone()));
+    shell.inbound(Inbound::HoldStarted(ignored.clone(), wait.clone()));
     assert!(shell.cancel.is_none());
     shell.inbound(Inbound::Event(Event::Answered));
     assert!(matches!(shell.pane.activity, Activity::Idle));
     let hold = CancelToken::default();
-    shell.inbound(Inbound::HoldStarted(hold.clone()));
+    shell.inbound(Inbound::HoldStarted(hold.clone(), wait));
     assert!(matches!(shell.pane.activity, Activity::Holding));
-    shell.cancel.as_ref().expect("hold token").cancel();
+    shell.input.reset("draft");
+    shell.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert_eq!(shell.input.text(), "");
+    assert!(!hold.is_cancelled());
+    let Some(cancel) = &shell.cancel else {
+        panic!("expected hold token");
+    };
+    cancel.cancel();
     assert!(hold.is_cancelled());
     assert!(!ignored.is_cancelled());
     shell.inbound(Inbound::Event(Event::HoldEnded));
@@ -236,7 +249,10 @@ fn hold_token_respects_activity_and_late_end_preserves_turn() {
         on: None,
     });
     shell.inbound(Inbound::Event(Event::HoldEnded));
-    shell.cancel.as_ref().expect("turn token").cancel();
+    let Some(cancel) = &shell.cancel else {
+        panic!("expected turn token");
+    };
+    cancel.cancel();
     assert!(turn.is_cancelled());
     assert!(!ignored.is_cancelled());
 }
@@ -246,9 +262,11 @@ fn escape_keeps_the_unhinted_permission_hint() {
     use ralph_core::chat_pair::{pending_hint, QuestionKind};
     let (shell, _) = unhinted_question();
     assert_eq!(
-        shell
-            .pane
-            .footer(&super::Status::default(), shell.input.mode()),
+        shell.pane.footer(
+            &super::Status::default(),
+            shell.input.mode(),
+            ralph_core::chat_pane::HoldInput::Empty
+        ),
         pending_hint(QuestionKind::YesNoAlways)
     );
 }
@@ -266,9 +284,11 @@ fn unhinted_permission_hint_outlasts_the_passing_message() {
     );
     shell.pane = pane;
     assert_eq!(
-        shell
-            .pane
-            .footer(&super::Status::default(), shell.input.mode()),
+        shell.pane.footer(
+            &super::Status::default(),
+            shell.input.mode(),
+            ralph_core::chat_pane::HoldInput::Empty
+        ),
         pending_hint(QuestionKind::YesNoAlways)
     );
     shell.painted(true);
@@ -282,9 +302,11 @@ fn unhinted_permission_hint_outlasts_the_passing_message() {
         super::KeyModifiers::NONE,
     ));
     assert_ne!(
-        shell
-            .pane
-            .footer(&super::Status::default(), shell.input.mode()),
+        shell.pane.footer(
+            &super::Status::default(),
+            shell.input.mode(),
+            ralph_core::chat_pane::HoldInput::Empty
+        ),
         pending_hint(QuestionKind::YesNoAlways)
     );
 }

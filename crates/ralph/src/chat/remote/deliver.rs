@@ -10,7 +10,7 @@ use crate::chat::tour::writer::waiting_line;
 use crate::chat::tour::{self, charged, closing_line, TourError};
 use crate::signal;
 use ralph_core::cancel::CancelToken;
-use ralph_core::chat_pane::{BusyText, Event};
+use ralph_core::chat_pane::{BusyText, Event, HoldWait};
 use ralph_core::chat_runs::Lands;
 use ralph_core::program_resume::Departure;
 use ralph_core::serve_hold_seat::{HoldId, ResumeNumber};
@@ -250,7 +250,12 @@ struct PaneStop<'a>(Option<&'a Panel>);
 impl<'a> PaneStop<'a> {
     fn offer(link: Option<&'a Panel>, cancel: &CancelToken) -> Self {
         if let Some(link) = link {
-            let _ = link.to.send(Inbound::HoldStarted(cancel.clone()));
+            let _ = link.to.send(Inbound::HoldStarted(
+                cancel.clone(),
+                HoldWait::Tour {
+                    since: Instant::now(),
+                },
+            ));
         }
         Self(link)
     }
