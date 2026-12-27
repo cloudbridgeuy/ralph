@@ -1,6 +1,6 @@
 use super::{AppConfig, ChatSection};
 use ralph_core::chat_backend::{harness_model, memory_slot, MemoryHarness, MemorySlot};
-use ralph_core::chat_memory::{FxEffort, FxModel, FxProvider, FxSelection};
+use ralph_core::chat_memory::{FxEffort, FxModel, FxProvider, FxSelection, FxTokenError};
 use ralph_core::chat_thread_model::{build_model_args, is_claude_model, is_gemini_model};
 use ralph_core::worker::PermissionMode;
 use serde::{Deserialize, Serialize};
@@ -118,11 +118,16 @@ pub fn resolve_chat_effort(
     Ok(chat.fx.clone().with_effort(effort.clone()))
 }
 
-fn model_error(name: &str, model: &str) -> Option<String> {
-    (model.trim().is_empty()
+const MODEL_REQUIREMENT: &str = "must be nonempty and must not start with an option";
+
+fn invalid_model(model: &str) -> bool {
+    model.trim().is_empty()
         || model.trim_start().starts_with('-')
-        || model.chars().any(char::is_control))
-    .then(|| format!("{name} must be nonempty and must not start with an option"))
+        || model.chars().any(char::is_control)
+}
+
+fn model_error(name: &str, model: &str) -> Option<String> {
+    invalid_model(model).then(|| format!("{name} {MODEL_REQUIREMENT}"))
 }
 
 pub fn harness_error(chat: &ChatSection) -> Option<String> {
@@ -269,12 +274,78 @@ fn parse_fx_selection(
     })
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct TourSection {
-    pub harness: Option<toml::Value>,
-    pub model: Option<toml::Value>,
-    pub provider: Option<toml::Value>,
-    pub effort: Option<toml::Value>,
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TourOverrides {
+    harness: Option<toml::Value>,
+    model: Option<toml::Value>,
+    provider: Option<toml::Value>,
+    effort: Option<toml::Value>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(from = "TourOverrides")]
+pub enum TourSection {
+    #[default]
+    Inherit,
+    Custom(TourOverrides),
+}
+
+impl From<TourOverrides> for TourSection {
+    fn from(values: TourOverrides) -> Self {
+        if values == TourOverrides::default() {
+            Self::Inherit
+        } else {
+            Self::Custom(values)
+        }
+    }
+}
+
+impl Serialize for TourSection {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Inherit => TourOverrides::default().serialize(serializer),
+            Self::Custom(values) => values.serialize(serializer),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TourField {
+    Harness,
+    Model,
+    Provider,
+    Effort,
+}
+
+impl std::fmt::Display for TourField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Harness => "harness",
+            Self::Model => "model",
+            Self::Provider => "provider",
+            Self::Effort => "effort",
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TourConfigError {
+    #[error("tour.{0} must be a string")]
+    WrongType(TourField),
+    #[error("unknown tour.harness {0:?}; use {names}", names = MemoryHarness::NAMES)]
+    UnknownHarness(String),
+    #[error("{0} cannot write tours yet")]
+    UnsupportedHarness(String),
+    #[error("tour.provider and tour.effort require tour.harness = fx")]
+    RequiresFx,
+    #[error("tour.model {}", MODEL_REQUIREMENT)]
+    InvalidModel,
+    #[error("tour.model {0}")]
+    FxModel(FxTokenError),
+    #[error("tour.provider {0}")]
+    FxProvider(FxTokenError),
+    #[error("tour.effort {0}")]
+    FxEffort(FxTokenError),
 }
 
 pub struct TourSelection {
@@ -283,34 +354,46 @@ pub struct TourSelection {
     pub fx: FxSelection,
 }
 
-fn tour_value<'a>(name: &str, raw: &'a Option<toml::Value>) -> Result<Option<&'a str>, String> {
-    raw.as_ref()
-        .map(|value| {
-            value
-                .as_str()
-                .ok_or_else(|| format!("tour.{name} must be a string"))
-        })
-        .transpose()
+impl TourOverrides {
+    fn value(&self, field: TourField) -> Result<Option<&str>, TourConfigError> {
+        let raw = match field {
+            TourField::Harness => &self.harness,
+            TourField::Model => &self.model,
+            TourField::Provider => &self.provider,
+            TourField::Effort => &self.effort,
+        };
+        raw.as_ref()
+            .map(|value| value.as_str().ok_or(TourConfigError::WrongType(field)))
+            .transpose()
+    }
 }
 
 impl AppConfig {
-    pub fn tour_selection(&self) -> Result<TourSelection, String> {
-        let name = tour_value("harness", &self.tour.harness)?.unwrap_or(self.chat.harness.as_str());
+    pub fn check_tour(&self) -> Result<(), TourConfigError> {
+        match self.tour {
+            TourSection::Inherit => Ok(()),
+            TourSection::Custom(_) => self.tour_selection().map(|_| ()),
+        }
+    }
+
+    pub fn tour_selection(&self) -> Result<TourSelection, TourConfigError> {
+        let tour = match &self.tour {
+            TourSection::Inherit => &TourOverrides::default(),
+            TourSection::Custom(values) => values,
+        };
+        let name = tour
+            .value(TourField::Harness)?
+            .unwrap_or(self.chat.harness.as_str());
         let harness = match memory_slot(name) {
             MemorySlot::Ready(harness) => harness,
-            MemorySlot::NoSlot => return Err(format!("{name} cannot write tours yet")),
-            MemorySlot::Unknown => {
-                return Err(format!(
-                    "unknown tour.harness {name:?}; use {}",
-                    MemoryHarness::NAMES
-                ))
-            }
+            MemorySlot::NoSlot => return Err(TourConfigError::UnsupportedHarness(name.to_owned())),
+            MemorySlot::Unknown => return Err(TourConfigError::UnknownHarness(name.to_owned())),
         };
-        let model = tour_value("model", &self.tour.model)?;
-        let provider = tour_value("provider", &self.tour.provider)?;
-        let effort = tour_value("effort", &self.tour.effort)?;
+        let model = tour.value(TourField::Model)?;
+        let provider = tour.value(TourField::Provider)?;
+        let effort = tour.value(TourField::Effort)?;
         if harness != MemoryHarness::Fx && (provider.is_some() || effort.is_some()) {
-            return Err("tour.provider and tour.effort require tour.harness = fx".into());
+            return Err(TourConfigError::RequiresFx);
         }
         let inherited = match harness {
             MemoryHarness::Claude => self
@@ -325,22 +408,22 @@ impl AppConfig {
             MemoryHarness::Fx => Some(self.chat.fx.model.as_str()),
         };
         let model = model.or(inherited);
-        if let Some(error) = model.and_then(|model| model_error("tour.model", model)) {
-            return Err(error);
+        if model.is_some_and(invalid_model) {
+            return Err(TourConfigError::InvalidModel);
         }
         let fx = if harness == MemoryHarness::Fx {
             FxSelection {
                 provider: Some(
                     FxProvider::parse(provider.unwrap_or(self.chat.fx.provider.as_str()))
-                        .map_err(|e| format!("tour.provider {e}"))?,
+                        .map_err(TourConfigError::FxProvider)?,
                 ),
                 model: model
                     .map(FxModel::parse)
                     .transpose()
-                    .map_err(|e| format!("tour.model {e}"))?,
+                    .map_err(TourConfigError::FxModel)?,
                 effort: Some(
                     FxEffort::parse(effort.unwrap_or(self.chat.fx.effort.as_str()))
-                        .map_err(|e| format!("tour.effort {e}"))?,
+                        .map_err(TourConfigError::FxEffort)?,
                 ),
             }
         } else {
@@ -435,6 +518,36 @@ mod tests {
 
     fn refused(text: &str) -> String {
         parse(text).unwrap_err()
+    }
+
+    #[test]
+    fn tour_section_inherits_unless_a_known_field_is_set() {
+        for section in ["", "[tour]", "[tour]\nunknown = 1"] {
+            let config = parse(&format!("[claude]\nmodel = '--option'\n{section}")).unwrap();
+            assert!(matches!(config.tour, TourSection::Inherit));
+            assert_eq!(config.check_tour(), Ok(()));
+            assert!(matches!(
+                config.tour_selection(),
+                Err(TourConfigError::InvalidModel)
+            ));
+        }
+    }
+
+    #[test]
+    fn tour_errors_keep_the_wrong_field_and_allow_chat_to_load() {
+        for (key, field) in [
+            ("harness", TourField::Harness),
+            ("model", TourField::Model),
+            ("provider", TourField::Provider),
+            ("effort", TourField::Effort),
+        ] {
+            let config = parse(&format!("[tour]\n{key} = 1")).unwrap();
+            assert!(matches!(config.tour, TourSection::Custom(_)));
+            let error = config.check_tour().unwrap_err();
+            assert_eq!(error, TourConfigError::WrongType(field));
+            assert_eq!(error.to_string(), format!("tour.{key} must be a string"));
+            assert_eq!(config.tour_selection().err(), Some(error));
+        }
     }
 
     #[test]
