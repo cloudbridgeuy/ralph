@@ -78,10 +78,21 @@ the worker or remove its branch, checkout or snapshots.
 | Command | What it does |
 | --- | --- |
 | `/tour list` | Show this machine’s saved tours across all projects, newest first. |
+| `/tour list <worker>` | Show one worker’s tours. Tab offers saved worker IDs, including closed workers. |
+| `/tour search <words>` | Find tours with every word in their title, description or worker ID, in any order and ignoring case. |
 | `/tour open <id>` | Play the checked story and code as captured. |
 | `/tour delete <id> --yes` | Permanently remove that local copy. |
 
-List and delete work outside Rex. Each tour stores a plaintext copy of the story,
+Each entry starts with the tour title and description. The next line gives the
+worker, UTC date, origin and size. Copy the last line to reopen the tour. The first
+page shows the same title and description above the first card.
+
+For example, `/tour search permission escape` can match a title containing
+“permission” and a description mentioning “Escape”. Search checks parts of words
+and skips card text and source code. Lists and searches stay in the terminal and
+never go to the model. List, search and delete work outside Rex.
+
+Each tour stores a plaintext copy of the story,
 source files and notices in the private `tours/<id>/` directory under the client’s
 ralph configuration directory. Files remain until deletion. Other programs running
 as you and backups can read them. The source filter can miss secrets.

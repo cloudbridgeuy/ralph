@@ -171,22 +171,23 @@ impl ChatCompleter {
             (None, Vec::new())
         };
         let threads = thread_completion_names(&rows, current.as_ref());
-        let tours = if before
-            .rsplit_once(char::is_whitespace)
-            .is_some_and(|(typed, _)| {
-                matches!(
-                    typed.split_whitespace().collect::<Vec<_>>().as_slice(),
-                    ["/tour", "open" | "delete"]
-                )
-            }) {
-            super::tour::store::Store::new(config)
-                .ids()
-                .map_err(|e| format!("Cannot list saved tours: {e}"))?
-        } else {
-            Vec::new()
-        };
+        let mut tours = Vec::new();
+        let mut tour_workers = Vec::new();
+        if let Some((typed, _)) = before
+            .strip_prefix("/tour ")
+            .and_then(|args| args.rsplit_once(char::is_whitespace))
+        {
+            let store = super::tour::store::Store::new(config);
+            let error = |e| format!("Cannot list saved tours: {e}");
+            match typed.split_whitespace().collect::<Vec<_>>().as_slice() {
+                ["open" | "delete"] => tours = store.ids().map_err(error)?,
+                ["list"] => tour_workers = store.workers().map_err(error)?,
+                _ => {}
+            }
+        }
         let facts = CompletionFacts {
             tours: &tours,
+            tour_workers: &tour_workers,
             current: current.as_ref(),
             threads: &threads,
             workers: &status.workers,

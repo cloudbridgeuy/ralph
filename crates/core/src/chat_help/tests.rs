@@ -976,6 +976,8 @@ fn tour_help_says_it_works_over_connect() {
     assert!(!text.contains("unavailable over --connect"), "{text}");
     assert!(!text.contains("direct local bases only"), "{text}");
     for term in [
+        "/tour list <worker>",
+        "/tour search <words>",
         "refuses snapshots with an unknown base",
         "over --connect, serve writes the tour and your machine plays it",
         "use /diff worker <id> if unavailable",

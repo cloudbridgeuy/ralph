@@ -1,6 +1,7 @@
 use super::{source, TourError};
 use crate::atomic_file::write_atomic;
-use ralph_core::tour::saved::{digest, ChatOrigin, Metadata, Title, TourId, Version};
+use ralph_core::tour::command::Filter;
+use ralph_core::tour::saved::{digest, ChatOrigin, Description, Metadata, Title, TourId, Version};
 use ralph_core::tour::CheckedBundle;
 use ralph_core::worker::WorkerId;
 use ralph_server::private_file::check_path;
@@ -182,14 +183,14 @@ pub(crate) struct Recording {
     origin: ChatOrigin,
 }
 
-fn title(checked: &CheckedBundle, notices: &[String]) -> Result<Title, String> {
+fn summary(checked: &CheckedBundle, notices: &[String]) -> Result<(Title, Description), String> {
     if notices
         .iter()
         .any(|n| n.trim().is_empty() || n.chars().any(char::is_control))
     {
         return Err("Invalid tour notices".into());
     }
-    checked.saved_title(|f| source::excluded(&f.path, f.before.as_deref(), f.after.as_deref()))
+    checked.summary(|f| source::excluded(&f.path, f.before.as_deref(), f.after.as_deref()))
 }
 
 impl Recording {
@@ -201,7 +202,7 @@ impl Recording {
         if serde_json::to_vec(&(worker, &origin))
             .map_err(|_| "Invalid tour origin")?
             .len()
-            + 1024
+            + 2048
             > META_LIMIT
         {
             return Err("Tour metadata too large".into());
@@ -223,13 +224,13 @@ impl Recording {
         report: impl FnOnce(&Publication),
         play: impl FnOnce(&Publication) -> Result<(), TourError>,
     ) -> Result<(), TourError> {
-        let title = title(checked, notices)?;
+        let summary = summary(checked, notices)?;
         let encoded = serde_json::to_vec(notices).map_err(|_| "Invalid tour notices".to_owned())?;
         if encoded.len() > DATA_LIMIT {
             return Err("Tour notices too large".into());
         }
         let status = self
-            .publish(title, checked.encode().as_bytes(), &encoded)
+            .publish(summary, checked.encode().as_bytes(), &encoded)
             .unwrap_or_else(Publication::NotSaved);
         report(&status);
         play(&status).map_err(|error| match error {
@@ -240,7 +241,12 @@ impl Recording {
         })
     }
 
-    fn publish(self, title: Title, bundle: &[u8], notices: &[u8]) -> io::Result<Publication> {
+    fn publish(
+        self,
+        (title, description): (Title, Description),
+        bundle: &[u8],
+        notices: &[u8],
+    ) -> io::Result<Publication> {
         let store = self.store;
         let _lock = store.locked()?;
         let root = directory(&store.root)?;
@@ -265,6 +271,7 @@ impl Recording {
             worker: self.worker,
             origin: self.origin,
             title,
+            description,
             digest: digest(bundle, notices),
         };
         let bytes = serde_json::to_vec(&meta)?;
@@ -367,25 +374,48 @@ impl Store {
         self.entries()
     }
 
-    pub(super) fn list(&self, width: usize) -> io::Result<String> {
+    pub(crate) fn workers(&self) -> io::Result<Vec<WorkerId>> {
+        let _lock = self.locked()?;
+        Ok(self
+            .entries()?
+            .into_iter()
+            .filter_map(|id| {
+                let dir = directory(&self.root.join(id.to_string())).ok()?;
+                Some(metadata(&dir, id).ok()?.worker)
+            })
+            .collect())
+    }
+
+    pub(super) fn list(&self, width: usize, filter: &Filter) -> io::Result<String> {
         let _lock = self.locked()?;
         let mut rows = Vec::new();
         for id in self.entries()? {
             let path = self.root.join(id.to_string());
-            rows.push(match inspect(&path, id) {
-                Ok((_, meta, bytes)) => (Some(meta.created), id, meta.row(bytes, width)),
-                Err(e) => (None, id, format!("{id}\n  {e} · {}", path.display())),
-            });
+            match inspect(&path, id) {
+                Ok((_, meta, bytes)) if meta.matches(filter) => {
+                    rows.push((Some(meta.created), id, meta.row(bytes, width)))
+                }
+                Err(e) if *filter == Filter::All => {
+                    rows.push((None, id, format!("{id}\n  {e} · {}", path.display())))
+                }
+                _ => {}
+            }
         }
         rows.sort_by_key(|(date, id, _)| (std::cmp::Reverse(*date), *id));
         if rows.is_empty() {
-            return Ok("No saved tours on this machine".into());
+            return Ok(match filter {
+                Filter::All => "No saved tours on this machine".into(),
+                Filter::Worker(worker) => {
+                    format!("No saved tours for worker {worker} on this machine")
+                }
+                Filter::Search(_) => "No saved tours match those words".into(),
+            });
         }
         Ok(rows
             .into_iter()
             .map(|(_, _, row)| row)
             .collect::<Vec<_>>()
-            .join("\n"))
+            .join("\n\n"))
     }
 
     pub(super) fn open(&self, id: TourId) -> io::Result<(CheckedBundle, Vec<String>)> {
@@ -405,7 +435,7 @@ impl Store {
         let bundle = CheckedBundle::decode(std::str::from_utf8(&bundle).map_err(|_| damaged())?)
             .map_err(|_| damaged())?;
         let notices: Vec<String> = serde_json::from_slice(&notices).map_err(|_| damaged())?;
-        if title(&bundle, &notices).map_err(|_| damaged())? != meta.title {
+        if summary(&bundle, &notices).map_err(|_| damaged())? != (meta.title, meta.description) {
             return Err(damaged());
         }
         Ok((bundle, notices))
@@ -417,7 +447,14 @@ impl Store {
         let root = directory(&self.root)?;
         let path = self.root.join(id.to_string());
         let dir = directory(&path)?;
-        metadata(&dir, id)?;
+        if let Err(error) = metadata(&dir, id) {
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+            ) {
+                return Err(error);
+            }
+        }
         let items = children(&path)?;
         if items.iter().any(|p| {
             !p.file_name()

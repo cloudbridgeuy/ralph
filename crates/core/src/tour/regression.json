@@ -1,4 +1,6 @@
 {
+  "title": "Catch invalid tour settings early",
+  "description": "Check the configured writer before starting a tour.",
   "setup": {
     "title": "A typo passes the check and fails later",
     "passage": "Someone sets up tours and types harness = \"codxe\" under [tour]. They run `ralph config check`, see `ok` and exit 0, then learn of the mistake only when `/tour` stops. This was measured while the `/tour` docs were being written, and the old page admitted the gap. The new text promises that bad values are reported, with a special rule for `--store`. We follow that typo to see how the promise is kept.",

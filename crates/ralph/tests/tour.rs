@@ -81,6 +81,8 @@ fn sample_story() -> Value {
     let run = "crates/ralph/src/chat/pane/run.rs";
     let machine = "crates/core/src/chat_pane/machine.rs";
     json!({
+        "title": "Keep permission questions within reach",
+        "description": "Reopen a pending question after Escape without losing your draft.",
         "setup": {"title":"Escape made a decision disappear", "passage":"You're working without an output pane. A permission question opens over your draft. You press Escape to check what you wrote. The reader closes and the prompt looks idle, although the worker is still waiting. The shell erased the hint as soon as it opened the reader. Why erase it in the first place?", "path":run, "hunk":1, "before":{"first":1,"lines":["                    self.pane.hint = None;\n"]}, "after":{"first":1,"lines":["                    Event::AskedInReader(kind)\n"]}},
         "middle": [
             {"title":"One hint had two jobs", "passage":"Press `?` to read the question again. The shell used the hint to decide whether to forward that key to the output pane. Simply keeping the hint would send a local request out through the answer channel. We need to remember where the question appeared. Who knows that when it arrives?", "path":run, "hunk":2, "before":{"first":3,"lines":["            if self.pane.hint.is_some() {\n"]}, "after":{"first":3,"lines":["            if self.pane.question_was_relayed() {\n"]}},
@@ -237,6 +239,7 @@ vim.cmd('qa!')
         "driver failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    print!("{}", String::from_utf8_lossy(&output.stdout));
     Ok(())
 }
 
@@ -579,6 +582,71 @@ key('\027')
 warned(notice)
 key('r')
 warned('Escape made a decision disappear')
+"#,
+    )
+}
+
+#[test]
+fn tour_summary_precedes_the_first_card_at_both_sizes() -> Result<(), Box<dyn std::error::Error>> {
+    for (w, h) in [(80, 24), (120, 44)] {
+        let setup = format!("local w, h = {w}, {h}");
+        play_with_setup(
+            BriefNotice::Used,
+            sample_story(),
+            sample_evidence(),
+            &setup,
+            r#"
+vim.o.columns, vim.o.lines = w, h+1
+vim.cmd('wincmd =')
+vim.cmd('resize ' .. h)
+assert(vim.fn.jobresize(job,w,h)==1)
+local pty = vim.api.nvim_get_chan_info(job).pty
+assert(vim.trim(vim.fn.system('stty size < ' .. vim.fn.shellescape(pty))) == h .. ' ' .. w)
+local first = settled(w==120 and 'Changed files' or notice)
+local title = 'Keep permission questions within reach'
+local name = 'player' .. w
+local summary = first:find(title,1,true)
+local description = first:find('Reopen a pending question after Escape',1,true)
+local card = first:find('Escape made a decision disappear',1,true)
+assert(summary and description and summary < description and description < card)
+assert(contains('Event::AskedInReader(kind)',first))
+io.stdout:write('SCREEN ' .. name .. '\n' .. first .. '\nEND SCREEN\n')
+key(' ')
+assert(not contains(title, settled('One hint had two jobs')))
+"#,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn tour_summary_disappears_on_the_second_page() -> Result<(), Box<dyn std::error::Error>> {
+    let mut story = sample_story();
+    story["setup"]["passage"] = json!("Read the pending question.\n".repeat(21));
+    play_sample(
+        BriefNotice::Used,
+        story,
+        r#"
+local title = 'Keep permission questions within reach'
+assert(contains(title,settled('Card page 1 of ')))
+key('\027[6~')
+local second = settled('Card page 2 of ')
+assert(not contains(title,second) and not contains('Reopen a pending question',second))
+assert(contains('Escape made a decision disappear',second))
+"#,
+    )
+}
+
+#[test]
+fn first_page_keeps_description_markup_literal() -> Result<(), Box<dyn std::error::Error>> {
+    let mut story = sample_story();
+    story["description"] = json!("- Show `code`, **bold** and [a link](path)");
+    play_sample(
+        BriefNotice::Used,
+        story,
+        r#"
+local s = settled(notice)
+assert(contains("- Show `code`, **bold** and [a link](path)", s), s)
 "#,
     )
 }

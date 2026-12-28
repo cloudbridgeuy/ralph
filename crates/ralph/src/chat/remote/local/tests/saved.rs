@@ -143,6 +143,7 @@ fn tab_completes_local_ids_for_open_and_delete_in_both_clients() -> Test {
         ("/tour o", "open"),
         ("/tour d", "delete"),
         ("/tour l", "list"),
+        ("/tour s", "search"),
         ("/tour w", "worker"),
     ];
     let mut seen = Vec::new();
@@ -202,7 +203,9 @@ fn terminal_forms_stop_completion() -> Test {
     let id = seed(config.path(), Path::new("/first"))?;
     for client in both() {
         for form in [
-            "list".to_owned(),
+            "list w1".to_owned(),
+            "search".to_owned(),
+            "search phrase".to_owned(),
             format!("open {id}"),
             format!("delete {id} --yes"),
             "worker w1".into(),
@@ -284,7 +287,17 @@ fn two_projects_share_one_local_list() -> Test {
     let (out, _) = submitted(config.path(), "/tour list")?;
     for (id, path) in [(first, "/first"), (second, "/second")] {
         assert!(out.contains(&id.to_string()), "{out}");
-        assert!(out.contains(ralph_core::chat_socket::StoreKey::of(Path::new(path)).as_str()));
+        let key = ralph_core::chat_socket::StoreKey::of(Path::new(path));
+        let meta = config
+            .path()
+            .join("tours")
+            .join(id.to_string())
+            .join("meta.json");
+        assert!(fs::read_to_string(meta)?.contains(key.as_str()));
+        assert!(
+            out.contains("local · main") && !out.contains(key.as_str()),
+            "{out}"
+        );
     }
     submitted(config.path(), &format!("/tour delete {first} --yes"))?;
     assert_eq!(
@@ -317,7 +330,52 @@ fn saved_lists_never_relay_text() -> Test {
     let config = tempfile::tempdir()?;
     seed(config.path(), Path::new("/private"))?;
     let (out, played) = submitted(config.path(), "/tour list")?;
-    assert!(out.contains("The old text"), "{out}");
+    assert!(
+        out.contains("Review release notes before publishing"),
+        "{out}"
+    );
+    assert!(!out.contains("The old text"));
     assert!(played.is_empty());
+    for args in ["search WORDING w1 review", "list w1"] {
+        let (found, played) = submitted(config.path(), &format!("/tour {args}"))?;
+        assert_eq!(found, out);
+        assert!(played.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn both_clients_complete_saved_workers_and_stop_after_search() -> Test {
+    let config = tempfile::tempdir()?;
+    for _ in 0..2 {
+        let id = seed(config.path(), Path::new("/closed"))?;
+        let path = config
+            .path()
+            .join("tours")
+            .join(id.to_string())
+            .join("meta.json");
+        let mut meta: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        meta["worker"] = serde_json::json!("closed-worker");
+        fs::write(path, serde_json::to_vec(&meta)?)?;
+    }
+    for client in both() {
+        for line in ["/tour list ", "/tour list cl"] {
+            let hits = client.suggest_in(line, line.len(), config.path())?;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].value, "closed-worker");
+            assert!(!hits[0].append_whitespace);
+            assert_eq!(hits[0].span.start, "/tour list ".len());
+        }
+        for line in [
+            "/tour list w",
+            "/tour list closed-worker ",
+            "/tour search ",
+            "/tour search cl",
+        ] {
+            assert!(client
+                .suggest_in(line, line.len(), config.path())?
+                .is_empty());
+        }
+    }
     Ok(())
 }

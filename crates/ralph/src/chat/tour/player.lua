@@ -812,9 +812,15 @@ local function render()
   while #title > math.max(1, screen - 3) do table.insert(content, 1, { { table.remove(title), 'TourTitle' } }) end
   local bar_limit = math.max(1, screen - #title - 2)
   while #bar > bar_limit do table.remove(bar) end
+  local intro = {}
+  if index == 1 then
+    for _, line in ipairs(wrap(story.title, width)) do table.insert(intro, { { line, 'TourHeading' } }) end
+    for _, line in ipairs(wrap(story.description, width)) do table.insert(intro, { { line, 'TourText' } }) end
+    if #intro + #bar + #title + 4 > screen and screen < 23 then intro = {} end
+  end
   local initial_available = screen - #bar
   local initial_gap = initial_available > #title + 2 and 1 or 0
-  local paging = #title + #content + initial_gap + quote_height > initial_available
+  local paging = #intro + #title + #content + initial_gap + quote_height > initial_available
   if paging then
     local digits = #tostring(#content + quote_height)
     local reserve = '  Card page ' .. string.rep('9', digits) .. ' of ' .. string.rep('9', digits)
@@ -829,7 +835,8 @@ local function render()
   while first <= #content do
     while first <= #content and (content[first].section or content[first].blank) do first = first + 1 end
     if first > #content then break end
-    local last = math.min(#content, first + capacity - 1)
+    local prefix = #ranges == 0 and #intro or 0
+    local last = math.min(#content, first + math.max(1, capacity - prefix) - 1)
     if content[last].removed_heading and last < #content and last > first then last = last - 1 end
     local extra = content[last].section and 2 or (content[last][1][2] == 'TourHeading' and 1 or 0)
     if extra > 0 and last + extra <= #content then
@@ -850,7 +857,7 @@ local function render()
   if #ranges == 0 then table.insert(ranges, { 1, 0 }) end
   local text_pages = #ranges
   local last_text = ranges[text_pages][2] - ranges[text_pages][1] + 1
-  local shown = math.max(0, available - #title - gap - last_text)
+  local shown = math.max(0, available - #title - gap - last_text - (text_pages == 1 and #intro or 0))
   local code_capacity = math.max(1, available - #title - gap)
   local pages = text_pages + math.ceil(math.max(0, quote_height - shown) / code_capacity)
   total_pages = pages
@@ -864,7 +871,7 @@ local function render()
     end
   end
   show_bar(bar)
-  local virtual = {}
+  local virtual = page == 1 and intro or {}
   for _, line in ipairs(title) do table.insert(virtual, { { line, 'TourTitle' } }) end
   local offset = 0
   if page <= text_pages then

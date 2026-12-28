@@ -79,6 +79,12 @@ fn prompt_requires_descriptive_names_and_ranges() {
     assert!(prompt.contains("Never use bare letters like “a” and “b” as names in the story."));
     assert!(!prompt.contains("Copy every code quote byte-for-byte from Git"));
     assert!(prompt.contains("strict JSON"));
+    assert!(prompt.contains(r#"Schema: {"title":STRING,"description":STRING,"setup":CARD"#));
+    assert!(prompt.contains("one or two plain sentences"));
+    assert!(prompt.contains("title of at most 80 characters"));
+    assert!(prompt.contains("at most 240 characters"));
+    assert!(prompt.contains("Use no Markdown"));
+    assert!(prompt.contains("card title") && prompt.contains("100 characters"));
     assert!(prompt.contains("\"first\":POSITIVE_INTEGER,\"last\":POSITIVE_INTEGER"));
     assert!(prompt.contains("snapshot content"));
 }
@@ -546,6 +552,8 @@ fn story_quoting_line(first: usize) -> String {
         })
     };
     serde_json::json!({
+        "title": "Review release notes before publishing",
+        "description": "See which wording reviewers will read before the release goes out.",
         "setup": card("Setup"),
         "middle": [card("First"), card("Second"), card("Third")],
         "conclusion": {

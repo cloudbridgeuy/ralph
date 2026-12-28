@@ -8,6 +8,10 @@ use std::sync::{mpsc, Arc, Barrier};
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 fn sample() -> Result<CheckedBundle, Box<dyn std::error::Error>> {
+    described("See which wording reviewers will read before the release goes out.")
+}
+
+fn described(text: &str) -> Result<CheckedBundle, Box<dyn std::error::Error>> {
     let card = |title| {
         serde_json::json!({
             "title":title, "passage":"Description", "path":"test.rs", "hunk":1,
@@ -15,6 +19,8 @@ fn sample() -> Result<CheckedBundle, Box<dyn std::error::Error>> {
         })
     };
     let story = serde_json::json!({
+        "title": "Review release notes before publishing",
+        "description": text,
         "setup":card("Setup"), "middle":[card("One"),card("Two"),card("Three")],
         "conclusion":{"card":card("End"),"tests":"unknown","now":"Here","gap":"There","risk":"Maybe"}
     });
@@ -395,7 +401,7 @@ fn damaged_and_future_files_do_not_hide_good_saves() -> Test {
     let link = path(unsafe_id, "bundle.json");
     fs::remove_file(&link)?;
     symlink(&target, &link)?;
-    let list = store.list(80)?;
+    let list = store.list(80, &Filter::All)?;
     for id in [good, damaged, future, unsafe_id] {
         assert!(list.contains(&id.to_string()), "{list}")
     }
@@ -561,7 +567,7 @@ fn unsafe_leftovers_do_not_prevent_a_new_save() -> Test {
 fn unsafe_leftovers_do_not_prevent_list_open_or_delete() -> Test {
     beside_leftovers(|config, good, stray| {
         let store = Store::new(config);
-        let listed = store.list(80);
+        let listed = store.list(80, &Filter::All);
         assert!(listed.is_ok(), "{listed:?}");
         let listed = listed?;
         assert!(listed.contains(&good.to_string()));
@@ -593,9 +599,188 @@ fn remote_addresses_list_as_host_and_port() -> Test {
             |status| assert!(matches!(status, Publication::Saved(_))),
             |_| Ok(()),
         )?;
-        let list = store.list(120)?;
+        let list = store.list(120, &Filter::All)?;
         assert!(list.contains(&format!("{address}:7001")), "{list}");
+        assert!(list.contains(&format!("{address}:7001 · main")), "{list}");
+        let key = StoreKey::of(config.path());
+        assert!(!list.contains(key.as_str()));
+        assert!(
+            fs::read_to_string(dirs(config.path())?[0].join("meta.json"))?.contains(key.as_str())
+        );
         assert!(!list.contains("token"));
     }
+    Ok(())
+}
+
+fn browse(config: &Path, args: &str, width: usize) -> String {
+    super::super::manage(
+        &ralph_core::tour::command::parse(args),
+        config,
+        width,
+        |_, _, _| panic!("unexpected playback"),
+    )
+}
+
+#[test]
+fn tour_summary_is_saved_and_missing_fields_do_not_hide_valid_rows() -> Test {
+    let config = tempfile::tempdir()?;
+    let config = config.path();
+    let store = Store::new(config);
+    let good = saved(config)?;
+    for field in ["title", "description"] {
+        let bad = saved(config)?;
+        let path = store.root.join(bad.to_string()).join("meta.json");
+        let mut meta: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(meta["title"], "Review release notes before publishing");
+        assert_eq!(
+            meta["description"],
+            "See which wording reviewers will read before the release goes out."
+        );
+        meta.as_object_mut().ok_or("metadata")?.remove(field);
+        fs::write(path, serde_json::to_vec(&meta)?)?;
+        let list = browse(config, "list", 80);
+        assert!(
+            list.contains(&good.to_string())
+                && list.contains(&format!("{bad}\n  Damaged saved tour")),
+            "{list}"
+        );
+        assert!(store.open(bad).is_err());
+        for args in ["list w1", "search release"] {
+            let filtered = browse(config, args, 80);
+            assert!(filtered.contains(&good.to_string()) && !filtered.contains(&bad.to_string()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn tour_summary_rows_filter_and_search_metadata_without_reading_code() -> Test {
+    let config = tempfile::tempdir()?;
+    let config = config.path();
+    let store = Store::new(config);
+    let mut ids = Vec::new();
+    for (worker, title, description) in [
+        (
+            "GUZ-2300",
+            "Keep finished tours after the player closes",
+            "Saves each paid tour on this Mac so you can reopen it later without another writer call.",
+        ),
+        (
+            "GUZ-2247",
+            "Keep permission questions within reach",
+            "Reopen a pending question after Escape without losing your draft.",
+        ),
+        (
+            "GUZ-2300",
+            "Find a tour by its story",
+            "Search saved titles and descriptions to find a change even after the worker closes.",
+        ),
+    ] {
+        let mut wire: serde_json::Value = serde_json::from_str(&sample()?.encode())?;
+        wire["story"]["title"] = title.into();
+        wire["story"]["description"] = description.into();
+        let bundle = CheckedBundle::decode(&wire.to_string())?;
+        let request = Recording::prepare(
+            Store::new(config),
+            &WorkerId::parse(worker)?,
+            ChatOrigin::local(Path::new("/pricing"), None),
+        )?;
+        request.finish(
+            &bundle,
+            &[],
+            |status| {
+                if let Publication::Saved(id) = status {
+                    ids.push(*id)
+                }
+            },
+            |_| Ok(()),
+        )?;
+    }
+    assert_eq!(ids.len(), 3);
+    for (i, id) in ids.iter().enumerate() {
+        let path = store.root.join(id.to_string()).join("meta.json");
+        let mut meta: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+        meta["created"] = format!("2026-12-27T16:1{}:00Z", if i == 1 { 8 } else { 9 }).into();
+        fs::write(path, serde_json::to_vec(&meta)?)?;
+    }
+    for width in [80, 120] {
+        let list = browse(config, "list", width);
+        println!("SCREEN list{width}\n{list}\nEND SCREEN");
+        assert!(list.lines().all(|line| line.chars().count() <= width));
+        let mut pair = [ids[0], ids[2]];
+        pair.sort();
+        let ordered = list
+            .lines()
+            .filter_map(|line| line.strip_prefix("  /tour open "))
+            .collect::<Vec<_>>();
+        assert_eq!(ordered, [pair[0], pair[1], ids[1]].map(|id| id.to_string()));
+        assert!(list.starts_with("Keep finished") || list.starts_with("Find a tour"));
+        assert!(list.contains("  GUZ-2247 · 2026-12-27 16:18 UTC · local"));
+        assert!(list.contains(" bytes\n  /tour open "));
+        assert!(list.contains("\n  Saves each paid tour"));
+    }
+    let filtered = browse(config, "list GUZ-2300", 80);
+    println!("SCREEN worker\n{filtered}\nEND SCREEN");
+    assert_eq!(filtered.matches("/tour open").count(), 2);
+    assert!(!filtered.contains("GUZ-2247"));
+    assert!(browse(config, "list closed", 80).contains("closed"));
+    let matches = browse(config, "search REOPEN keEp guz", 80);
+    println!("SCREEN matches\n{matches}\nEND SCREEN");
+    assert_eq!(matches.matches("/tour open").count(), 2);
+    assert!(!matches.contains(&ids[2].to_string()));
+    let empty = browse(config, "search reopen refunds", 80);
+    println!("SCREEN empty\n{empty}\nEND SCREEN");
+    assert!(empty.starts_with("No saved tours match"));
+    assert!(browse(config, "search", 80).contains("/tour search <words>"));
+    assert!(browse(config, "search Setup", 80).starts_with("No saved tours match"));
+    assert!(browse(config, "search main()", 80).starts_with("No saved tours match"));
+    fs::write(
+        store.root.join(ids[0].to_string()).join("bundle.json"),
+        "broken",
+    )?;
+    assert!(browse(config, "search PAID 2300", 80).contains(&ids[0].to_string()));
+    Ok(())
+}
+
+#[test]
+fn literal_description_survives_saving_listing_and_reopening() -> Test {
+    let config = tempfile::tempdir()?;
+    let text = "- Show `code`, **bold** and [a link](path)";
+    let bundle = CheckedBundle::decode(&described(text)?.encode())?;
+    recording(config.path())?.finish(&bundle, &[], |_| {}, |_| Ok(()))?;
+    let store = Store::new(config.path());
+    let id = store.ids()?[0];
+    assert!(browse(config.path(), "list", 80).contains(text));
+    assert_eq!(store.open(id)?.0.encode(), bundle.encode());
+    Ok(())
+}
+
+#[test]
+fn damaged_json_is_visible_only_in_the_full_list_and_deletes_on_confirmation() -> Test {
+    let config = tempfile::tempdir()?;
+    let config = config.path();
+    let good = saved(config)?;
+    let bad = saved(config)?;
+    let dir = config.join("tours").join(bad.to_string());
+    fs::write(dir.join("meta.json"), "{")?;
+    let list = browse(config, "list", 80);
+    assert!(
+        list.contains(&format!("{bad}\n  Damaged saved tour · {}", dir.display())),
+        "{list}"
+    );
+    assert!(list.contains(&good.to_string()));
+    for args in ["list w1", "search review"] {
+        let filtered = browse(config, args, 80);
+        assert!(!filtered.contains(&bad.to_string()) && filtered.contains(&good.to_string()));
+    }
+    assert!(Store::new(config).open(bad).is_err());
+    assert!(browse(config, &format!("delete {bad}"), 80).contains("--yes"));
+    assert!(dir.exists());
+    assert_eq!(
+        browse(config, &format!("delete {bad} --yes"), 80),
+        format!("Deleted local tour {bad}")
+    );
+    assert!(!dir.exists());
+    assert!(Store::new(config).open(good).is_ok());
     Ok(())
 }

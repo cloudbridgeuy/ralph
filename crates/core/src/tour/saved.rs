@@ -1,4 +1,4 @@
-use super::{CheckedBundle, SourceFile, Wire};
+use super::{CheckedBundle, SourceFile};
 use crate::chat_socket::StoreKey;
 use crate::chat_thread::ThreadId;
 use crate::serve_access::{ConnectTarget, RemoteHost};
@@ -94,16 +94,45 @@ impl ChatOrigin {
     }
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
 pub struct Title(Box<str>);
 
+impl TryFrom<String> for Title {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if !super::bounded(&value, 100) || value.contains(['\u{2028}', '\u{2029}']) {
+            return Err("Expected a nonblank tour title of at most 100 characters on one line");
+        }
+        Ok(Self(value.into()))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
+pub struct Description(Box<str>);
+
+impl TryFrom<String> for Description {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if !super::bounded(&value, 300) || value.contains(['\u{2028}', '\u{2029}']) {
+            return Err("Expected a nonblank tour description of at most 300 characters on one line without control characters");
+        }
+        Ok(Self(value.into()))
+    }
+}
+
 impl CheckedBundle {
-    pub fn saved_title(&self, excluded: impl Fn(&SourceFile) -> bool) -> Result<Title, String> {
-        let wire: Wire = serde_json::from_str(&self.encoded).map_err(|_| "Invalid tour bundle")?;
-        if wire.evidence.files.iter().any(excluded) {
+    pub fn summary(
+        &self,
+        excluded: impl Fn(&SourceFile) -> bool,
+    ) -> Result<(Title, Description), String> {
+        if self.files.iter().any(excluded) {
             return Err("Tour contains excluded source".into());
         }
-        Ok(Title(wire.story.setup.title.into()))
+        Ok((self.title.clone(), self.description.clone()))
     }
 }
 
@@ -122,6 +151,7 @@ pub struct Metadata {
     pub worker: WorkerId,
     pub origin: ChatOrigin,
     pub title: Title,
+    pub description: Description,
     pub digest: Sha256Hex,
 }
 
@@ -157,7 +187,7 @@ impl ChatOrigin {
             return None;
         }
         Some(format!(
-            "{key} · {address} · {}",
+            "{address} · {}",
             thread.as_ref().map_or("main", ThreadId::as_str)
         ))
     }
@@ -165,32 +195,47 @@ impl ChatOrigin {
 
 impl Metadata {
     pub fn valid_for(&self, id: TourId) -> bool {
-        self.id == id && self.origin.label().is_some() && super::bounded(&self.title.0, 100)
+        self.id == id && self.origin.label().is_some()
+    }
+
+    pub fn matches(&self, filter: &super::command::Filter) -> bool {
+        use super::command::Filter;
+        match filter {
+            Filter::All => true,
+            Filter::Worker(id) => self.worker == *id,
+            Filter::Search(terms) => {
+                let fields = [
+                    self.title.0.to_lowercase(),
+                    self.description.0.to_lowercase(),
+                    self.worker.as_str().to_lowercase(),
+                ];
+                terms
+                    .iter()
+                    .all(|term| fields.iter().any(|field| field.contains(term.0.as_ref())))
+            }
+        }
     }
 
     pub fn row(&self, bytes: u64, width: usize) -> String {
-        use crate::workers_view::{block, plain, spans_text};
-        let title = vec![
-            plain(self.id.to_string()),
-            plain(format!(
-                "  {} · {} bytes",
-                self.created.format("%Y-%m-%d %H:%M UTC"),
-                bytes
-            )),
-        ];
-        let lines = [
-            (
-                "Origin",
-                vec![plain(self.origin.label().unwrap_or_default())],
-            ),
-            ("Worker", vec![plain(self.worker.to_string())]),
-            ("Title", vec![plain(self.title.0.to_string())]),
-        ];
-        block(title, &lines, width.max(32))
-            .iter()
-            .map(|line| spans_text(line))
-            .collect::<Vec<_>>()
-            .join("\n")
+        use crate::{chat_pane::wrap_rows, code_frame::Columns, pane_style::clip};
+        use unicode_width::UnicodeWidthStr;
+        let width = u16::try_from(width.max(48)).unwrap_or(u16::MAX);
+        let title = wrap_rows(&self.title.0, width).join("\n");
+        let description = wrap_rows(&self.description.0, width - 2).join("\n  ");
+        let date = self.created.format("%Y-%m-%d %H:%M UTC");
+        let size = format!(" · {bytes} bytes");
+        let budget = width.saturating_sub(31 + size.len() as u16);
+        let worker = clip(self.worker.as_str(), Columns(budget));
+        let prefix = format!("  {worker} · {date} · ");
+        let room = usize::from(width).saturating_sub(prefix.width() + size.width());
+        let origin = clip(
+            &self.origin.label().unwrap_or_default(),
+            Columns(room as u16),
+        );
+        format!(
+            "{title}\n  {description}\n{prefix}{origin}{size}\n  /tour open {}",
+            self.id
+        )
     }
 }
 

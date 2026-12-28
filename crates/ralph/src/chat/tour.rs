@@ -332,8 +332,8 @@ pub(super) fn manage(
 ) -> String {
     let store = store::Store::new(config);
     match command {
-        TourCommand::List => store
-            .list(width)
+        TourCommand::List(filter) => store
+            .list(width, filter)
             .unwrap_or_else(|e| format!("Cannot list saved tours: {e}")),
         TourCommand::Open(id) => match store.open(*id) {
             Ok((bundle, notices)) => play(&bundle, &notices, *id)

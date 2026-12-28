@@ -590,6 +590,8 @@ mod tests {
             })
         };
         let story = serde_json::json!({
+            "title": "Review release notes before publishing",
+            "description": "See which wording reviewers will read before the release goes out.",
             "setup": card("The old text"),
             "middle": [card("One"), card("Two"), card("Three")],
             "conclusion": {

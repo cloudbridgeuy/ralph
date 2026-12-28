@@ -39,6 +39,8 @@ fn card(title: &str) -> Value {
 
 fn story() -> Value {
     json!({
+        "title": "Review release notes before publishing",
+        "description": "See which wording reviewers will read before the release goes out.",
         "setup": card("Setup"),
         "middle": [card("First"), card("Second"), card("Third")],
         "conclusion": {
@@ -527,4 +529,70 @@ fn title_and_log_reject_line_feeds_and_title_counts_markers() {
     let mut encoded: Value = serde_json::from_str(&checked.encode()).unwrap();
     encoded["evidence"]["logs"][0]["name"] = json!("bad\nlog");
     assert!(CheckedBundle::decode(&encoded.to_string()).is_err());
+}
+
+#[test]
+fn tour_summary_is_required_and_bounded_in_writer_and_wire(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for (field, limit) in [("title", 100), ("description", 300)] {
+        let mut raw = story();
+        raw[field] = json!("ñ".repeat(limit));
+        let checked = check(&raw.to_string(), &evidence())?;
+        let wire: Value = serde_json::from_str(&checked.encode())?;
+        assert_eq!(wire["story"][field], raw[field]);
+        for bad in [
+            None,
+            Some("   ".into()),
+            Some("x".repeat(limit + 1)),
+            Some("two\nlines".into()),
+            Some("a\tb".into()),
+            Some("a\u{2028}b".into()),
+            Some("a\u{2029}b".into()),
+        ] {
+            let mut candidate = raw.clone();
+            let mut altered = wire.clone();
+            for object in [&mut candidate, &mut altered["story"]] {
+                if let Some(text) = &bad {
+                    object[field] = json!(text);
+                } else {
+                    object.as_object_mut().ok_or("story")?.remove(field);
+                }
+            }
+            assert!(
+                check(&candidate.to_string(), &evidence()).is_err(),
+                "{field} {bad:?}"
+            );
+            assert!(CheckedBundle::decode(&altered.to_string()).is_err());
+        }
+    }
+    for text in [
+        "**bold**",
+        "A [link](path)",
+        "Use \x60code\x60",
+        "_emphasis_",
+        "# Heading",
+        "- Show `code`, **bold** and [a link](path)",
+    ] {
+        let mut raw = story();
+        raw["description"] = json!(text);
+        let bundle = check(&raw.to_string(), &evidence())?;
+        let wire = CheckedBundle::decode(&bundle.encode())?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&wire.encode())?["story"]["description"],
+            text
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tour_summary_queries_require_a_worker_or_nonempty_search_terms() {
+    use command::{parse, TourCommand, USAGE};
+    for form in ["list GUZ-2300", "search bill Paid", "search two more words"] {
+        assert!(!matches!(parse(form), TourCommand::Usage(_)), "{form}");
+    }
+    for form in ["list --yes", "list w1 w2", "search   "] {
+        assert_eq!(parse(form), TourCommand::Usage(None));
+    }
+    assert!(USAGE.contains("/tour search <words>") && USAGE.contains("/tour list"));
 }
